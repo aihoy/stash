@@ -10,3 +10,6 @@ captures/
 .cxx/
 *.apk
 *.aab
+
+albo-export.json
+albo-media/
