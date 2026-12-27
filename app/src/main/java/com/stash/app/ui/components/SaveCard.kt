@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -33,6 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.stash.app.data.db.SaveEntity
+import com.stash.app.data.db.images
 
 val SAVE_TYPES = listOf(
     "anime", "series", "film", "manga", "manhwa", "book", "software", "game",
@@ -64,6 +66,7 @@ private val SOURCE_LABELS = mapOf(
     "tiktok" to "TikTok",
     "web" to "Web",
     "note" to "Note",
+    "text" to "Text",
     "image" to "Image",
 )
 
@@ -137,11 +140,42 @@ fun SaveCard(
                     background = Color(0xCC121214),
                     content = Color.White,
                 )
-                Badge(
-                    text = typeLabel(save.type),
-                    background = MaterialTheme.colorScheme.primary,
-                    content = MaterialTheme.colorScheme.onPrimary,
-                )
+                if (save.type.isNotBlank()) {
+                    Badge(
+                        text = typeLabel(save.type),
+                        background = MaterialTheme.colorScheme.primary,
+                        content = MaterialTheme.colorScheme.onPrimary,
+                    )
+                }
+            }
+            val imageCount = save.images.size
+            if (imageCount > 1) {
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(10.dp),
+                    shape = RoundedCornerShape(50),
+                    color = Color(0xCC121214),
+                    contentColor = Color.White,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PhotoLibrary,
+                            contentDescription = null,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Text(
+                            text = imageCount.toString(),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
             if (selectionMode) {
                 Box(

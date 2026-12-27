@@ -35,6 +35,12 @@ interface SaveDao {
     @Query("SELECT * FROM saves ORDER BY createdAt DESC")
     fun observeAll(): Flow<List<SaveEntity>>
 
+    @Query("SELECT * FROM saves")
+    suspend fun getAll(): List<SaveEntity>
+
+    @Query("SELECT * FROM saves WHERE id IN (:saveIds)")
+    suspend fun getByIds(saveIds: List<String>): List<SaveEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(saves: List<SaveEntity>)
 
@@ -43,6 +49,12 @@ interface SaveDao {
 
     @Query("UPDATE saves SET collectionId = :collectionId WHERE id IN (:saveIds)")
     suspend fun moveToCollection(saveIds: List<String>, collectionId: String?)
+
+    @Query("UPDATE saves SET title = :title, note = :note, collectionId = :collectionId WHERE id = :id")
+    suspend fun updateDetails(id: String, title: String, note: String, collectionId: String?)
+
+    @Query("UPDATE saves SET sourceUrl = :resolvedUrl, title = CASE WHEN title = :oldUrl THEN :resolvedUrl ELSE title END WHERE id = :id")
+    suspend fun applyResolvedUrl(id: String, oldUrl: String, resolvedUrl: String)
 
     @Query("DELETE FROM saves WHERE id IN (:saveIds)")
     suspend fun deleteByIds(saveIds: List<String>)

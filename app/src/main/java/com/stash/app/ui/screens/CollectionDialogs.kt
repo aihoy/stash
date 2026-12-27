@@ -2,6 +2,7 @@ package com.stash.app.ui.screens
 
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,10 +12,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Delete
@@ -50,6 +53,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import com.stash.app.data.db.CollectionEntity
+import com.stash.app.data.db.SaveEntity
 import com.stash.app.ui.components.StashImage
 import com.stash.app.ui.model.LibraryCollection
 
@@ -62,6 +67,8 @@ fun StashTextField(
     placeholder: String,
     modifier: Modifier = Modifier,
     label: String? = null,
+    singleLine: Boolean = true,
+    minLines: Int = 1,
 ) {
     OutlinedTextField(
         value = value,
@@ -74,7 +81,8 @@ fun StashTextField(
             )
         },
         label = label?.let { { Text(it) } },
-        singleLine = true,
+        singleLine = singleLine,
+        minLines = minLines,
         shape = RoundedCornerShape(18.dp),
         textStyle = MaterialTheme.typography.bodyLarge,
         colors = OutlinedTextFieldDefaults.colors(
@@ -428,5 +436,172 @@ fun CollectionOptionsSheet(
                 tint = MaterialTheme.colorScheme.error,
             )
         }
+    }
+}
+
+@Composable
+fun DeleteSavesDialog(
+    count: Int,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        title = {
+            Text(
+                text = if (count == 1) "Delete this save?" else "Delete $count saves?",
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        },
+        text = {
+            Text(
+                text = if (count == 1) {
+                    "It will be permanently removed from Stash."
+                } else {
+                    "They will be permanently removed from Stash."
+                },
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                shape = RoundedCornerShape(50),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError,
+                ),
+            ) {
+                Text("Delete", fontWeight = FontWeight.SemiBold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, shape = RoundedCornerShape(50)) {
+                Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+    )
+}
+
+@Composable
+fun EditSaveDialog(
+    save: SaveEntity,
+    collections: List<CollectionEntity>,
+    onDismiss: () -> Unit,
+    onSave: (title: String, note: String, collectionId: String?) -> Unit,
+) {
+    var title by rememberSaveable(save.id) { mutableStateOf(save.title) }
+    var note by rememberSaveable(save.id) { mutableStateOf(save.note) }
+    var collectionId by rememberSaveable(save.id) { mutableStateOf(save.collectionId) }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+        ) {
+            Column(
+                modifier = Modifier
+                    .padding(22.dp)
+                    .imePadding()
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                Text(
+                    text = "Edit save",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(Modifier.height(16.dp))
+                StashTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    placeholder = "Title",
+                    label = "Title",
+                )
+                Spacer(Modifier.height(12.dp))
+                StashTextField(
+                    value = note,
+                    onValueChange = { note = it },
+                    placeholder = "Add a note",
+                    label = "Note",
+                    singleLine = false,
+                    minLines = 3,
+                )
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    text = "Collection",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    ChoicePill(
+                        label = "No collection",
+                        selected = collectionId == null,
+                        onClick = { collectionId = null },
+                    )
+                    collections.forEach { collection ->
+                        ChoicePill(
+                            label = collection.name,
+                            selected = collectionId == collection.id,
+                            onClick = { collectionId = collection.id },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(22.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(
+                        onClick = onDismiss,
+                        shape = RoundedCornerShape(50),
+                    ) {
+                        Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Button(
+                        onClick = { onSave(title.trim(), note.trim(), collectionId) },
+                        enabled = title.isNotBlank(),
+                        shape = RoundedCornerShape(50),
+                        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 10.dp),
+                    ) {
+                        Text("Save", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChoicePill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(50),
+        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer,
+        contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+        )
     }
 }

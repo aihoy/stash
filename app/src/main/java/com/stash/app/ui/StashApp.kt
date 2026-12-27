@@ -28,6 +28,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.stash.app.data.db.SaveEntity
+import com.stash.app.data.db.images
 import com.stash.app.data.settings.AccentColor
 import com.stash.app.data.settings.ThemeBackground
 import com.stash.app.data.settings.ThemeSettings
@@ -36,10 +38,14 @@ import com.stash.app.ui.navigation.TopLevelDestination
 import com.stash.app.ui.screens.CollectionScreen
 import com.stash.app.ui.screens.HomeScreen
 import com.stash.app.ui.screens.SettingsScreen
+import com.stash.app.ui.screens.ViewerScreen
 
 private const val COLLECTION_ROUTE = "collection/{collectionId}"
+private const val VIEWER_ROUTE = "viewer/{saveId}"
 
 private fun collectionRoute(id: String): String = "collection/${Uri.encode(id)}"
+
+private fun viewerRoute(id: String): String = "viewer/${Uri.encode(id)}"
 
 @Composable
 fun StashApp(
@@ -56,6 +62,14 @@ fun StashApp(
     val saves by viewModel.saves.collectAsStateWithLifecycle()
     val collections by viewModel.collections.collectAsStateWithLifecycle()
     val library by viewModel.library.collectAsStateWithLifecycle()
+
+    val openSave: (SaveEntity) -> Unit = { save ->
+        if (save.images.isNotEmpty()) {
+            navController.navigate(viewerRoute(save.id)) {
+                launchSingleTop = true
+            }
+        }
+    }
 
     val context = LocalContext.current
     LaunchedEffect(viewModel) {
@@ -87,18 +101,23 @@ fun StashApp(
             composable(TopLevelDestination.HOME.route) {
                 HomeScreen(
                     saves = saves,
+                    collections = collections,
                     library = library,
                     onOpenCollection = { id ->
                         navController.navigate(collectionRoute(id)) {
                             launchSingleTop = true
                         }
                     },
+                    onOpenSave = openSave,
                     onCreateCollection = viewModel::createCollection,
                     onRenameCollection = viewModel::renameCollection,
                     onSetCollectionCover = viewModel::setCollectionCover,
                     onRemoveCollectionCover = viewModel::removeCollectionCover,
                     onSetCollectionPinned = viewModel::setCollectionPinned,
                     onDeleteCollection = viewModel::deleteCollection,
+                    onMoveSaves = viewModel::moveSaves,
+                    onDeleteSaves = viewModel::deleteSaves,
+                    onUpdateSave = viewModel::updateSave,
                 )
             }
             composable(TopLevelDestination.SETTINGS.route) {
@@ -121,6 +140,18 @@ fun StashApp(
                     onAddSaves = viewModel::moveSaves,
                     onMoveSaves = viewModel::moveSaves,
                     onDeleteSaves = viewModel::deleteSaves,
+                    onOpenSave = openSave,
+                )
+            }
+            composable(
+                route = VIEWER_ROUTE,
+                arguments = listOf(navArgument("saveId") { type = NavType.StringType }),
+            ) { entry ->
+                val saveId = entry.arguments?.getString("saveId").orEmpty()
+                ViewerScreen(
+                    saveId = saveId,
+                    saves = saves,
+                    onBack = { navController.popBackStack() },
                 )
             }
         }

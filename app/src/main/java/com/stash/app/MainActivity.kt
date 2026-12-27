@@ -2,6 +2,7 @@ package com.stash.app
 
 import android.graphics.Color
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -9,10 +10,14 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import com.stash.app.data.share.PendingNotices
+import com.stash.app.data.share.ResolveShareLinksScheduler
 import com.stash.app.ui.MainViewModel
 import com.stash.app.ui.StashApp
 import com.stash.app.ui.StashViewModel
 import com.stash.app.ui.theme.StashTheme
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val themeViewModel: MainViewModel by viewModels { MainViewModel.Factory }
@@ -24,6 +29,15 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
+        PendingNotices.drain(this).forEach { message ->
+            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+        }
+        lifecycleScope.launch {
+            val app = application as StashApplication
+            if (app.repository.hasPendingShareLinks()) {
+                ResolveShareLinksScheduler.schedule(this@MainActivity)
+            }
+        }
         setContent {
             val theme by themeViewModel.theme.collectAsStateWithLifecycle()
             StashTheme(settings = theme) {

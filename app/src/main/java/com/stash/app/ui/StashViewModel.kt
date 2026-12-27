@@ -49,7 +49,7 @@ class StashViewModel(private val repository: StashRepository) : ViewModel() {
         val clean = name.trim()
         if (clean.isEmpty()) return
         viewModelScope.launch {
-            if (!repository.createCollection(clean, coverUri)) {
+            if (repository.createCollection(clean, coverUri) == null) {
                 _messages.tryEmit("Couldn't use that cover photo. Try another one.")
             }
         }
@@ -83,6 +83,14 @@ class StashViewModel(private val repository: StashRepository) : ViewModel() {
 
     fun moveSaves(saveIds: List<String>, collectionId: String?) {
         viewModelScope.launch { repository.moveSaves(saveIds, collectionId) }
+    }
+
+    fun updateSave(id: String, title: String, note: String, collectionId: String?) {
+        val cleanTitle = title.trim()
+        if (cleanTitle.isEmpty()) return
+        viewModelScope.launch {
+            repository.updateSave(id, cleanTitle, note.trim(), collectionId)
+        }
     }
 
     fun deleteSaves(saveIds: List<String>) {

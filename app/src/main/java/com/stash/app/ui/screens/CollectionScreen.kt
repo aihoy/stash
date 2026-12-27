@@ -41,10 +41,8 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -52,7 +50,6 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -88,6 +85,7 @@ fun CollectionScreen(
     onAddSaves: (List<String>, String) -> Unit,
     onMoveSaves: (List<String>, String?) -> Unit,
     onDeleteSaves: (List<String>) -> Unit,
+    onOpenSave: (SaveEntity) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val collection = collections.firstOrNull { it.id == collectionId }
@@ -116,7 +114,7 @@ fun CollectionScreen(
     }
 
     val collectionSaves = saves.filter { it.collectionId == collectionId }
-    val presentTypes = orderTypes(collectionSaves.map { it.type })
+    val presentTypes = orderTypes(collectionSaves.mapNotNull { it.type.takeIf(String::isNotBlank) })
     var selectedType by rememberSaveable { mutableStateOf<String?>(null) }
     val activeType = selectedType?.takeIf { it in presentTypes }
     val filteredSaves = if (activeType == null) {
@@ -276,6 +274,8 @@ fun CollectionScreen(
                             onClick = {
                                 if (hasSelection) {
                                     selectedIds = if (isSelected) selected - save.id else selected + save.id
+                                } else {
+                                    onOpenSave(save)
                                 }
                             },
                             onLongClick = {
@@ -379,50 +379,14 @@ fun CollectionScreen(
     }
 
     if (showDeleteDialog) {
-        val count = selected.size
-        AlertDialog(
-            onDismissRequest = { showDeleteDialog = false },
-            shape = RoundedCornerShape(28.dp),
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            title = {
-                Text(
-                    text = if (count == 1) "Delete this save?" else "Delete $count saves?",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-            },
-            text = {
-                Text(
-                    text = if (count == 1) {
-                        "It will be permanently removed from Stash."
-                    } else {
-                        "They will be permanently removed from Stash."
-                    },
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val ids = selected.toList()
-                        showDeleteDialog = false
-                        selectedIds = emptySet()
-                        if (ids.isNotEmpty()) onDeleteSaves(ids)
-                    },
-                    shape = RoundedCornerShape(50),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError,
-                    ),
-                ) {
-                    Text("Delete", fontWeight = FontWeight.SemiBold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDeleteDialog = false }, shape = RoundedCornerShape(50)) {
-                    Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+        DeleteSavesDialog(
+            count = selected.size,
+            onDismiss = { showDeleteDialog = false },
+            onConfirm = {
+                val ids = selected.toList()
+                showDeleteDialog = false
+                selectedIds = emptySet()
+                if (ids.isNotEmpty()) onDeleteSaves(ids)
             },
         )
     }
@@ -583,7 +547,7 @@ private fun AddSavesSheet(
                                     Spacer(Modifier.height(2.dp))
                                     Text(
                                         text = listOfNotNull(
-                                            typeLabel(save.type),
+                                            save.type.takeIf { it.isNotBlank() }?.let(::typeLabel),
                                             fromCollection?.let { "In $it" } ?: sourceLabel(save.source),
                                         ).joinToString(" · "),
                                         style = MaterialTheme.typography.bodySmall,
@@ -646,10 +610,10 @@ private fun AddSavesSheet(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MoveSavesSheet(
+fun MoveSavesSheet(
     count: Int,
     collections: List<CollectionEntity>,
-    currentCollectionId: String,
+    currentCollectionId: String?,
     onDismiss: () -> Unit,
     onMove: (String?) -> Unit,
 ) {
