@@ -60,6 +60,10 @@ fun StashTheme(settings: ThemeSettings, content: @Composable () -> Unit) {
         surfaceContainerHighest = surfaceHigh,
         outline = outline,
         outlineVariant = outline.copy(alpha = 0.6f),
+        error = StashColors.Danger,
+        onError = StashColors.OnAccent,
+        errorContainer = StashColors.Danger.copy(alpha = 0.18f),
+        onErrorContainer = StashColors.Danger,
         scrim = Color.Black,
     )
 

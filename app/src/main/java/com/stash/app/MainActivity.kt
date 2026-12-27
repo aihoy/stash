@@ -11,10 +11,12 @@ import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.stash.app.ui.MainViewModel
 import com.stash.app.ui.StashApp
+import com.stash.app.ui.StashViewModel
 import com.stash.app.ui.theme.StashTheme
 
 class MainActivity : ComponentActivity() {
-    private val viewModel: MainViewModel by viewModels { MainViewModel.Factory }
+    private val themeViewModel: MainViewModel by viewModels { MainViewModel.Factory }
+    private val stashViewModel: StashViewModel by viewModels { StashViewModel.Factory }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
@@ -23,12 +25,13 @@ class MainActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
         setContent {
-            val theme by viewModel.theme.collectAsStateWithLifecycle()
+            val theme by themeViewModel.theme.collectAsStateWithLifecycle()
             StashTheme(settings = theme) {
                 StashApp(
                     theme = theme,
-                    onBackgroundSelected = viewModel::setBackground,
-                    onAccentSelected = viewModel::setAccent,
+                    onBackgroundSelected = themeViewModel::setBackground,
+                    onAccentSelected = themeViewModel::setAccent,
+                    viewModel = stashViewModel,
                 )
             }
         }

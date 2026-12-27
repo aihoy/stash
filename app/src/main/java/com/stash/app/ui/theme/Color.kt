@@ -17,6 +17,8 @@ internal object StashColors {
     val TextPrimary = Color(0xFFF4F1EA)
     val TextSecondary = Color(0xFFA8A49C)
 
+    val Danger = Color(0xFFFF6B6B)
+
     val OnAccent = Color(0xFF121214)
 }
 

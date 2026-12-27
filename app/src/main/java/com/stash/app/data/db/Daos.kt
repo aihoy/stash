@@ -1,0 +1,49 @@
+package com.stash.app.data.db
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface CollectionDao {
+    @Query("SELECT * FROM collections ORDER BY pinned DESC, name COLLATE NOCASE ASC")
+    fun observeAll(): Flow<List<CollectionEntity>>
+
+    @Query("SELECT * FROM collections WHERE id = :id")
+    suspend fun getById(id: String): CollectionEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(collection: CollectionEntity)
+
+    @Query("UPDATE collections SET name = :name WHERE id = :id")
+    suspend fun rename(id: String, name: String)
+
+    @Query("UPDATE collections SET coverPath = :coverPath WHERE id = :id")
+    suspend fun setCover(id: String, coverPath: String?)
+
+    @Query("UPDATE collections SET pinned = :pinned WHERE id = :id")
+    suspend fun setPinned(id: String, pinned: Boolean)
+
+    @Query("DELETE FROM collections WHERE id = :id")
+    suspend fun deleteById(id: String)
+}
+
+@Dao
+interface SaveDao {
+    @Query("SELECT * FROM saves ORDER BY createdAt DESC")
+    fun observeAll(): Flow<List<SaveEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(saves: List<SaveEntity>)
+
+    @Query("UPDATE saves SET collectionId = NULL WHERE collectionId = :collectionId")
+    suspend fun detachFromCollection(collectionId: String)
+
+    @Query("UPDATE saves SET collectionId = :collectionId WHERE id IN (:saveIds)")
+    suspend fun moveToCollection(saveIds: List<String>, collectionId: String?)
+
+    @Query("DELETE FROM saves WHERE id IN (:saveIds)")
+    suspend fun deleteByIds(saveIds: List<String>)
+}
