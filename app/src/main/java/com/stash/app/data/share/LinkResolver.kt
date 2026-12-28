@@ -1,5 +1,6 @@
 package com.stash.app.data.share
 
+import com.stash.app.data.fetch.FetchHttp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -19,8 +20,7 @@ class LinkResolver(
         try {
             val request = Request.Builder()
                 .url(url)
-                .header("User-Agent", MOBILE_USER_AGENT)
-                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                .header("User-Agent", FetchHttp.INSTAGRAM_APP_USER_AGENT)
                 .header("Accept-Language", "en-US,en;q=0.9")
                 .build()
             client.newCall(request).execute().use { response ->
@@ -40,9 +40,6 @@ class LinkResolver(
     }
 
     companion object {
-        private const val MOBILE_USER_AGENT =
-            "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
-
         private fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .followRedirects(true)
             .followSslRedirects(true)

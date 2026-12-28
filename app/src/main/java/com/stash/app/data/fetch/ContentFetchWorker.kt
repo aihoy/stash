@@ -1,4 +1,4 @@
-package com.stash.app.data.share
+package com.stash.app.data.fetch
 
 import android.content.Context
 import androidx.work.Constraints
@@ -11,7 +11,7 @@ import androidx.work.WorkerParameters
 import com.stash.app.StashApplication
 import kotlinx.coroutines.CancellationException
 
-class ResolveShareLinksWorker(
+class ContentFetchWorker(
     appContext: Context,
     params: WorkerParameters,
 ) : CoroutineWorker(appContext, params) {
@@ -19,7 +19,8 @@ class ResolveShareLinksWorker(
         val app = applicationContext as? StashApplication ?: return Result.success()
         return try {
             app.repository.resolvePendingShareLinks()
-            Result.success()
+            val retry = app.repository.fetchPendingContent()
+            if (retry) Result.retry() else Result.success()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -28,14 +29,14 @@ class ResolveShareLinksWorker(
     }
 }
 
-object ResolveShareLinksScheduler {
-    private const val WORK_NAME = "resolve_share_links"
+object ContentFetchScheduler {
+    private const val WORK_NAME = "content_fetch"
 
     fun schedule(context: Context) {
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build()
-        val request = OneTimeWorkRequestBuilder<ResolveShareLinksWorker>()
+        val request = OneTimeWorkRequestBuilder<ContentFetchWorker>()
             .setConstraints(constraints)
             .build()
         WorkManager.getInstance(context.applicationContext)

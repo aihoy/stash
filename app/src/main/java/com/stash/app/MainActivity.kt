@@ -11,8 +11,8 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.stash.app.data.fetch.ContentFetchScheduler
 import com.stash.app.data.share.PendingNotices
-import com.stash.app.data.share.ResolveShareLinksScheduler
 import com.stash.app.ui.MainViewModel
 import com.stash.app.ui.StashApp
 import com.stash.app.ui.StashViewModel
@@ -34,8 +34,9 @@ class MainActivity : ComponentActivity() {
         }
         lifecycleScope.launch {
             val app = application as StashApplication
-            if (app.repository.hasPendingShareLinks()) {
-                ResolveShareLinksScheduler.schedule(this@MainActivity)
+            app.repository.backfillAspectRatios()
+            if (app.repository.hasPendingContentWork()) {
+                ContentFetchScheduler.schedule(this@MainActivity)
             }
         }
         setContent {

@@ -34,6 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.stash.app.data.db.SaveEntity
+import com.stash.app.data.db.SaveStatus
 import com.stash.app.data.db.images
 
 val SAVE_TYPES = listOf(
@@ -123,28 +124,37 @@ fun SaveCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(0.78f),
+                .aspectRatio(if (save.aspectRatio > 0f) save.aspectRatio else 0.78f),
         ) {
             ThumbnailImage(
                 path = save.thumbnailPath,
                 modifier = Modifier.fillMaxSize(),
             )
-            Row(
+            Column(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(10.dp),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                Badge(
-                    text = sourceLabel(save.source),
-                    background = Color(0xCC121214),
-                    content = Color.White,
-                )
-                if (save.type.isNotBlank()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     Badge(
-                        text = typeLabel(save.type),
-                        background = MaterialTheme.colorScheme.primary,
-                        content = MaterialTheme.colorScheme.onPrimary,
+                        text = sourceLabel(save.source),
+                        background = Color(0xCC121214),
+                        content = Color.White,
+                    )
+                    if (save.type.isNotBlank()) {
+                        Badge(
+                            text = typeLabel(save.type),
+                            background = MaterialTheme.colorScheme.primary,
+                            content = MaterialTheme.colorScheme.onPrimary,
+                        )
+                    }
+                }
+                if (save.status == SaveStatus.NEEDS_MORE_INFO) {
+                    Badge(
+                        text = "Needs more info",
+                        background = Color(0xCC3A2E16),
+                        content = Color(0xFFFFC66B),
                     )
                 }
             }

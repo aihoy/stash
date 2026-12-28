@@ -5,8 +5,14 @@ import android.net.Uri
 import androidx.room.withTransaction
 import com.stash.app.data.db.CollectionEntity
 import com.stash.app.data.db.SaveEntity
+import com.stash.app.data.db.SaveStatus
 import com.stash.app.data.db.StashDatabase
 import com.stash.app.data.db.images
+import com.stash.app.data.db.media
+import com.stash.app.data.fetch.ContentFetcher
+import com.stash.app.data.fetch.FetchOutcome
+import com.stash.app.data.fetch.FileDownloader
+import com.stash.app.data.fetch.ImageInfo
 import com.stash.app.data.share.LinkResolver
 import com.stash.app.data.share.PendingNotices
 import com.stash.app.data.share.ShareLinks
@@ -25,6 +31,8 @@ class StashRepository(
     private val collectionDao = database.collectionDao()
     private val saveDao = database.saveDao()
     private val linkResolver = LinkResolver()
+    private val contentFetcher = ContentFetcher(appContext)
+    private val fileDownloader = FileDownloader(appContext)
 
     val saves: Flow<List<SaveEntity>> = saveDao.observeAll()
     val collections: Flow<List<CollectionEntity>> = collectionDao.observeAll()
@@ -97,6 +105,9 @@ class StashRepository(
         saveDao.deleteByIds(saveIds)
         saves.forEach { save ->
             save.images.forEach { deleteOwnedFile(it, "images") }
+            deleteOwnedFile(save.thumbnailPath, "images")
+            deleteOwnedFile(save.thumbnailPath, "thumbnails")
+            save.media.forEach { deleteOwnedFile(it, "media") }
         }
     }
 
@@ -140,6 +151,7 @@ class StashRepository(
                 sourceUrl = url,
                 collectionId = collectionId,
                 createdAt = now - index,
+                status = if (url != null) SaveStatus.PENDING_FETCH else SaveStatus.FETCHED,
             )
         }
         saveDao.upsertAll(saves)
@@ -160,6 +172,7 @@ class StashRepository(
                     }
                     copied += path
                 }
+                val aspectRatio = ImageInfo.aspectRatio(copied.first())
                 saveDao.upsertAll(
                     listOf(
                         SaveEntity(
@@ -172,6 +185,8 @@ class StashRepository(
                             collectionId = collectionId,
                             createdAt = System.currentTimeMillis(),
                             imagePaths = copied.joinToString("\n"),
+                            status = SaveStatus.FETCHED,
+                            aspectRatio = aspectRatio,
                         ),
                     ),
                 )
@@ -186,8 +201,18 @@ class StashRepository(
         }
     }
 
-    suspend fun hasPendingShareLinks(): Boolean =
-        saveDao.getAll().any { it.sourceUrl?.let(ShareLinks::isInstagramShareUrl) == true }
+    suspend fun hasPendingContentWork(): Boolean = saveDao.getAll().any { save ->
+        save.sourceUrl != null && (save.status.isEmpty() || save.status == SaveStatus.PENDING_FETCH)
+    }
+
+    /** Fills in aspect ratios for saves created before the staggered grid existed. */
+    suspend fun backfillAspectRatios() {
+        val missing = saveDao.getAll().filter { it.aspectRatio <= 0f && it.thumbnailPath != null }
+        for (save in missing) {
+            val aspect = withContext(Dispatchers.IO) { ImageInfo.aspectRatio(save.thumbnailPath) }
+            if (aspect > 0f) saveDao.updateAspectRatio(save.id, aspect)
+        }
+    }
 
     /** Resolves Instagram `/share/` links saved while offline and warns if one turns out to be a duplicate. */
     suspend fun resolvePendingShareLinks() {
@@ -203,6 +228,79 @@ class StashRepository(
                 PendingNotices.add(appContext, "You already saved this link: ${duplicate.title}")
             }
         }
+    }
+
+    /**
+     * Fetches content for link saves that are waiting for it. Returns true when a temporary
+     * network failure means the work should be retried later.
+     */
+    suspend fun fetchPendingContent(): Boolean {
+        val pending = saveDao.getAll().filter { save ->
+            save.sourceUrl != null && (save.status.isEmpty() || save.status == SaveStatus.PENDING_FETCH)
+        }
+        var retryNeeded = false
+        for (save in pending) {
+            val url = save.sourceUrl ?: continue
+            when (val outcome = contentFetcher.fetch(url)) {
+                FetchOutcome.NetworkError -> retryNeeded = true
+                is FetchOutcome.Unavailable -> {
+                    saveDao.applyFetchResult(
+                        id = save.id,
+                        title = save.title,
+                        author = save.author,
+                        description = save.description,
+                        contentText = save.contentText,
+                        thumbnailPath = save.thumbnailPath,
+                        imagePaths = save.imagePaths,
+                        mediaPaths = save.mediaPaths,
+                        status = SaveStatus.NEEDS_MORE_INFO,
+                        aspectRatio = save.aspectRatio,
+                    )
+                }
+                is FetchOutcome.Success -> {
+                    val content = outcome.content
+                    var complete = content.complete
+                    var thumbnailPath = save.thumbnailPath
+                    val imagePaths = mutableListOf<String>()
+                    val mediaPaths = mutableListOf<String>()
+                    withContext(Dispatchers.IO) {
+                        val thumbUrl = content.thumbnailUrl
+                        if (!thumbUrl.isNullOrBlank()) {
+                            fileDownloader.downloadThumbnail(thumbUrl, content.thumbnailHeaders)?.let {
+                                thumbnailPath = it
+                            }
+                        }
+                        if (content.media.isNotEmpty()) {
+                            content.media.forEach { ref ->
+                                if (ref.isVideo) {
+                                    val path = ref.localFile ?: fileDownloader.downloadMedia(ref, "media")
+                                    if (path != null) mediaPaths += path else complete = false
+                                } else {
+                                    val path = ref.localFile ?: fileDownloader.downloadMedia(ref, "images")
+                                    if (path != null) imagePaths += path else complete = false
+                                }
+                            }
+                        }
+                    }
+                    val aspectRatio = ImageInfo.aspectRatio(thumbnailPath).takeIf { it > 0f }
+                        ?: imagePaths.firstOrNull()?.let { ImageInfo.aspectRatio(it) }?.takeIf { it > 0f }
+                        ?: save.aspectRatio
+                    saveDao.applyFetchResult(
+                        id = save.id,
+                        title = content.title?.takeIf { it.isNotBlank() } ?: save.title,
+                        author = content.author.orEmpty(),
+                        description = content.description.orEmpty(),
+                        contentText = content.contentText.orEmpty().take(20_000),
+                        thumbnailPath = thumbnailPath,
+                        imagePaths = imagePaths.joinToString("\n"),
+                        mediaPaths = mediaPaths.joinToString("\n"),
+                        status = if (complete) SaveStatus.FETCHED else SaveStatus.NEEDS_MORE_INFO,
+                        aspectRatio = aspectRatio,
+                    )
+                }
+            }
+        }
+        return retryNeeded
     }
 
     private suspend fun copyCover(uri: Uri): String? = withContext(Dispatchers.IO) {

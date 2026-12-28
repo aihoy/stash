@@ -1,0 +1,81 @@
+package com.stash.app.data.fetch
+
+import android.net.Uri
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
+import java.io.IOException
+
+object TikTokFetcher {
+    suspend fun fetch(client: OkHttpClient, ytDlp: YtDlpFetcher, url: String): FetchOutcome {
+        val ytOutcome = ytDlp.fetch(url)
+        if (ytOutcome is FetchOutcome.Success && ytOutcome.content.complete) return ytOutcome
+        val oembed = fetchOEmbed(client, url)
+        val ytContent = (ytOutcome as? FetchOutcome.Success)?.content
+        val oembedContent = (oembed as? FetchOutcome.Success)?.content
+        if (ytContent != null) {
+            return FetchOutcome.Success(combine(ytContent, oembedContent))
+        }
+        if (oembedContent != null) return FetchOutcome.Success(oembedContent)
+        return when {
+            ytOutcome is FetchOutcome.NetworkError || oembed is FetchOutcome.NetworkError -> FetchOutcome.NetworkError
+            else -> FetchOutcome.Unavailable("TikTok content not available")
+        }
+    }
+
+    private fun combine(primary: FetchedContent, fallback: FetchedContent?): FetchedContent {
+        if (fallback == null) return primary
+        return primary.copy(
+            title = primary.title ?: fallback.title,
+            author = primary.author ?: fallback.author,
+            description = primary.description ?: fallback.description,
+            contentText = primary.contentText ?: fallback.contentText,
+            thumbnailUrl = primary.thumbnailUrl ?: fallback.thumbnailUrl,
+            complete = false,
+        )
+    }
+
+    private suspend fun fetchOEmbed(client: OkHttpClient, url: String): FetchOutcome = withContext(Dispatchers.IO) {
+        try {
+            val request = Request.Builder()
+                .url("https://www.tiktok.com/oembed?url=" + Uri.encode(url))
+                .header("User-Agent", FetchHttp.MOBILE_USER_AGENT)
+                .build()
+            client.newCall(request).execute().use { response ->
+                if (response.code >= 500) return@withContext FetchOutcome.NetworkError
+                if (!response.isSuccessful) return@withContext FetchOutcome.Unavailable("TikTok oEmbed ${response.code}")
+                val json = JSONObject(response.body.string())
+                val title = json.stringOrNull("title")
+                val author = json.stringOrNull("author_name") ?: json.stringOrNull("author_unique_id")
+                val thumbnail = json.stringOrNull("thumbnail_url")
+                val contentText = buildList {
+                    title?.let { add(it) }
+                    author?.let { add("Author: @$it") }
+                }.joinToString("\n").takeIf { it.isNotBlank() }
+                if (title == null && author == null && thumbnail == null) {
+                    return@withContext FetchOutcome.Unavailable("Empty TikTok metadata")
+                }
+                FetchOutcome.Success(
+                    FetchedContent(
+                        title = title,
+                        author = author,
+                        description = title,
+                        contentText = contentText,
+                        thumbnailUrl = thumbnail,
+                        media = emptyList(),
+                        complete = false,
+                    ),
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            FetchOutcome.NetworkError
+        } catch (e: Exception) {
+            FetchOutcome.Unavailable("TikTok oEmbed failed")
+        }
+    }
+}

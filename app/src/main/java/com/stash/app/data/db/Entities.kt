@@ -5,6 +5,15 @@ import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
+object SaveStatus {
+    /** Link saved and waiting for its content to be fetched. */
+    const val PENDING_FETCH = "pending_fetch"
+    /** Content fetched (or local content ready) and ready for analysis. */
+    const val FETCHED = "fetched"
+    /** Fetching failed; caption/thumbnail may still be partially present. */
+    const val NEEDS_MORE_INFO = "needs_more_info"
+}
+
 @Entity(tableName = "collections")
 data class CollectionEntity(
     @PrimaryKey val id: String,
@@ -38,12 +47,24 @@ data class SaveEntity(
     val note: String = "",
     /** Newline-separated image paths; the first one matches [thumbnailPath]. */
     val imagePaths: String = "",
+    val author: String = "",
+    val description: String = "",
+    val contentText: String = "",
+    /** Newline-separated temporary media files (video/images) waiting for AI analysis. */
+    val mediaPaths: String = "",
+    val status: String = "",
+    /** Width / height of the cover image so cards keep its real shape. 0 = unknown. */
+    val aspectRatio: Float = 0f,
 )
 
-/** All local images for this save, cover first. Shared multi-image saves keep every image here. */
+/** Local images attached to this save (shared images), cover first. */
 val SaveEntity.images: List<String>
-    get() = if (imagePaths.isBlank()) {
-        listOfNotNull(thumbnailPath).filter { it.isNotBlank() }
-    } else {
-        imagePaths.split('\n').filter { it.isNotBlank() }
+    get() = when {
+        imagePaths.isNotBlank() -> imagePaths.split('\n').filter { it.isNotBlank() }
+        source == "image" -> listOfNotNull(thumbnailPath).filter { it.isNotBlank() }
+        else -> emptyList()
     }
+
+/** Temporary fetched media waiting for AI analysis; deleted after analysis. */
+val SaveEntity.media: List<String>
+    get() = if (mediaPaths.isBlank()) emptyList() else mediaPaths.split('\n').filter { it.isNotBlank() }

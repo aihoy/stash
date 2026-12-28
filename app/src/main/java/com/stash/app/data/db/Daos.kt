@@ -56,6 +56,30 @@ interface SaveDao {
     @Query("UPDATE saves SET sourceUrl = :resolvedUrl, title = CASE WHEN title = :oldUrl THEN :resolvedUrl ELSE title END WHERE id = :id")
     suspend fun applyResolvedUrl(id: String, oldUrl: String, resolvedUrl: String)
 
+    @Query(
+        "UPDATE saves SET title = :title, author = :author, description = :description, " +
+            "contentText = :contentText, thumbnailPath = :thumbnailPath, imagePaths = :imagePaths, " +
+            "mediaPaths = :mediaPaths, status = :status, aspectRatio = :aspectRatio WHERE id = :id",
+    )
+    suspend fun applyFetchResult(
+        id: String,
+        title: String,
+        author: String,
+        description: String,
+        contentText: String,
+        thumbnailPath: String?,
+        imagePaths: String,
+        mediaPaths: String,
+        status: String,
+        aspectRatio: Float,
+    )
+
+    @Query("UPDATE saves SET aspectRatio = :aspectRatio WHERE id = :id")
+    suspend fun updateAspectRatio(id: String, aspectRatio: Float)
+
+    @Query("UPDATE saves SET status = :status WHERE id = :id")
+    suspend fun updateStatus(id: String, status: String)
+
     @Query("DELETE FROM saves WHERE id IN (:saveIds)")
     suspend fun deleteByIds(saveIds: List<String>)
 }

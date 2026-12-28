@@ -10,7 +10,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.stash.app.StashApplication
 import com.stash.app.data.StashRepository
 import com.stash.app.data.db.CollectionEntity
-import com.stash.app.data.share.ResolveShareLinksScheduler
+import com.stash.app.data.fetch.ContentFetchScheduler
 import com.stash.app.data.share.ShareLinks
 import com.stash.app.data.share.SharePayload
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -71,7 +71,7 @@ class ShareViewModel(
         viewModelScope.launch {
             _state.update { it.copy(saving = true) }
             if (performSave(payload, collectionId)) {
-                schedulePendingResolutions(payload)
+                scheduleContentFetch(payload)
                 _events.emit(ShareEvent.Saved(savedMessage(payload, collectionName)))
             } else {
                 _state.update { it.copy(saving = false) }
@@ -88,7 +88,7 @@ class ShareViewModel(
             _state.update { it.copy(saving = true) }
             val id = repository.createCollection(clean, null)
             if (id != null && performSave(payload, id)) {
-                schedulePendingResolutions(payload)
+                scheduleContentFetch(payload)
                 _events.emit(ShareEvent.Saved(savedMessage(payload, clean)))
             } else {
                 _state.update { it.copy(saving = false) }
@@ -104,13 +104,9 @@ class ShareViewModel(
             repository.saveSharedTexts(payload.texts, collectionId, resolvedLinks.toMap())
         }
 
-    private fun schedulePendingResolutions(payload: SharePayload) {
-        val hasUnresolvedShareLink = payload.texts.any { text ->
-            val url = ShareLinks.firstUrl(text) ?: return@any false
-            ShareLinks.isInstagramShareUrl(url) && url !in resolvedLinks
-        }
-        if (hasUnresolvedShareLink) {
-            ResolveShareLinksScheduler.schedule(appContext)
+    private fun scheduleContentFetch(payload: SharePayload) {
+        if (payload.texts.any { ShareLinks.firstUrl(it) != null }) {
+            ContentFetchScheduler.schedule(appContext)
         }
     }
 
