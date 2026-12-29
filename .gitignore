@@ -13,3 +13,7 @@ captures/
 
 albo-export.json
 albo-media/
+
+*.jks
+*.keystore
+keystore.properties
