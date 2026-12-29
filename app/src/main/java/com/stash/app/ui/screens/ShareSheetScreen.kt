@@ -34,12 +34,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Subject
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -61,8 +57,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -75,6 +69,7 @@ import com.stash.app.data.share.SharePayload
 import com.stash.app.ui.ShareCollectionRow
 import com.stash.app.ui.ShareEvent
 import com.stash.app.ui.ShareViewModel
+import com.stash.app.ui.components.SourceIcon
 import com.stash.app.ui.components.StashImage
 import com.stash.app.ui.components.ThumbnailImage
 import com.stash.app.ui.components.sourceLabel
@@ -413,9 +408,8 @@ private fun SharePreviewCard(payload: SharePayload) {
                         }
                     }
                 } else {
-                    Icon(
-                        imageVector = shareSourceIcon(sourceKey),
-                        contentDescription = null,
+                    SourceIcon(
+                        source = sourceKey,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(32.dp),
                     )
@@ -433,9 +427,8 @@ private fun SharePreviewCard(payload: SharePayload) {
                 )
                 Spacer(Modifier.height(7.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = shareSourceIcon(sourceKey),
-                        contentDescription = null,
+                    SourceIcon(
+                        source = sourceKey,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(15.dp),
                     )
@@ -667,15 +660,6 @@ private fun shareSourceKey(payload: SharePayload, url: String?): String = when {
     payload.images.isNotEmpty() -> "image"
     url != null -> ShareLinks.sourceFor(url)
     else -> "text"
-}
-
-private fun shareSourceIcon(source: String): ImageVector = when (source.lowercase()) {
-    "instagram" -> Icons.Rounded.CameraAlt
-    "youtube" -> Icons.Rounded.PlayCircle
-    "tiktok" -> Icons.Rounded.MusicNote
-    "image" -> Icons.Rounded.CameraAlt
-    "web" -> Icons.Rounded.Link
-    else -> Icons.AutoMirrored.Rounded.Subject
 }
 
 @Composable

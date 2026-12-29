@@ -39,6 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.stash.app.data.db.SaveEntity
 import com.stash.app.ui.components.EmptyState
+import com.stash.app.ui.components.SourceIcon
 import com.stash.app.ui.components.ThumbnailImage
 import com.stash.app.ui.components.sourceLabel
 import com.stash.app.ui.theme.StashRadius
@@ -164,16 +165,26 @@ private fun ArchivedSaveRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(3.dp))
-                Text(
-                    text = listOfNotNull(
-                        save.type.takeIf { it.isNotBlank() },
-                        sourceLabel(save.source),
-                    ).joinToString(" · "),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    SourceIcon(
+                        source = save.source,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = listOfNotNull(
+                            save.type.takeIf { it.isNotBlank() },
+                            sourceLabel(save.source),
+                        ).joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 Spacer(Modifier.height(10.dp))
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),

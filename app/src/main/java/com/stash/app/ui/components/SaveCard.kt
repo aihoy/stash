@@ -127,6 +127,7 @@ fun SaveCard(
                             text = sourceLabel(save.source),
                             background = Color(0xCC111214),
                             content = Color.White,
+                            source = save.source,
                         )
                     }
                     if (save.type.isNotBlank()) {
@@ -273,6 +274,7 @@ private fun Badge(
     content: Color,
     maxLines: Int = 1,
     compact: Boolean = false,
+    source: String? = null,
 ) {
     Surface(
         shape = if (maxLines > 1) RoundedCornerShape(10.dp) else RoundedCornerShape(StashRadius.pill),
@@ -280,17 +282,29 @@ private fun Badge(
         contentColor = content,
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
     ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = maxLines,
-            overflow = TextOverflow.Ellipsis,
+        Row(
             modifier = Modifier.padding(
                 horizontal = if (compact) 6.dp else 9.dp,
                 vertical = if (compact) 3.dp else 5.dp,
             ),
-        )
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 4.dp),
+        ) {
+            if (source != null) {
+                SourceIcon(
+                    source = source,
+                    tint = content,
+                    modifier = Modifier.size(if (compact) 11.dp else 13.dp),
+                )
+            }
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = maxLines,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
@@ -376,13 +390,23 @@ fun SaveListCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(4.dp))
-                Text(
-                    text = listOf(sourceLabel(save.source), save.type.ifBlank { "Other" }).joinToString(" · "),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    SourceIcon(
+                        source = save.source,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = listOf(sourceLabel(save.source), save.type.ifBlank { "Other" }).joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 val entity = save.entityName.trim().takeIf {
                     it.isNotEmpty() && !it.equals("unknown", ignoreCase = true)
                 }

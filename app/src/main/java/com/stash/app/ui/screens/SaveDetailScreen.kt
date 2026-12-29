@@ -47,7 +47,6 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.BookmarkBorder
-import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
@@ -55,12 +54,8 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
@@ -126,6 +121,7 @@ import com.stash.app.data.db.images
 import com.stash.app.data.db.media
 import com.stash.app.ui.StashViewModel
 import com.stash.app.ui.components.EntityCard
+import com.stash.app.ui.components.SourceIcon
 import com.stash.app.ui.components.StashImage
 import com.stash.app.ui.components.categoryIcon
 import com.stash.app.ui.components.openExternalUrl
@@ -1013,9 +1009,8 @@ private fun SourceButton(save: SaveEntity) {
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                imageVector = sourceIcon(save.source),
-                contentDescription = null,
+            SourceIcon(
+                source = save.source,
                 modifier = Modifier.size(18.dp),
             )
             Spacer(Modifier.width(8.dp))
@@ -1320,16 +1315,6 @@ private fun SaveMenuSheet(
             )
         }
     }
-}
-
-private fun sourceIcon(source: String): ImageVector = when (source.lowercase()) {
-    "instagram" -> Icons.Rounded.CameraAlt
-    "youtube" -> Icons.Rounded.PlayCircle
-    "tiktok" -> Icons.Rounded.MusicNote
-    "web" -> Icons.Rounded.Language
-    "image" -> Icons.Rounded.Image
-    "note", "text" -> Icons.AutoMirrored.Rounded.Notes
-    else -> Icons.Rounded.Link
 }
 
 private fun creatorLabel(save: SaveEntity): String {

@@ -83,6 +83,7 @@ import com.stash.app.ui.components.EmptyState
 import com.stash.app.ui.components.PillSegmentedControl
 import com.stash.app.ui.components.SaveCard
 import com.stash.app.ui.components.SaveListCard
+import com.stash.app.ui.components.SourceIcon
 import com.stash.app.ui.model.LibraryCollection
 import com.stash.app.ui.theme.StashMotion
 import com.stash.app.ui.theme.StashRadius
@@ -366,6 +367,7 @@ private fun HomeFiltersRow(
             HomeFilterChip(
                 label = sourceFilterLabel(source),
                 selected = isSelected,
+                source = source,
                 onClick = { onSelect(if (isSelected) null else source) },
             )
         }
@@ -399,7 +401,7 @@ private fun ActiveFiltersRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (selectedSource != null) {
-            ActiveFilterPill("Source: ${sourceFilterLabel(selectedSource)}", onClearSource)
+            ActiveFilterPill("Source: ${sourceFilterLabel(selectedSource)}", onClearSource, source = selectedSource)
         }
         if (selectedType != null) {
             ActiveFilterPill("Type: $selectedType", onClearType)
@@ -428,7 +430,11 @@ private fun ActiveFiltersRow(
 }
 
 @Composable
-private fun ActiveFilterPill(label: String, onRemove: () -> Unit) {
+private fun ActiveFilterPill(
+    label: String,
+    onRemove: () -> Unit,
+    source: String? = null,
+) {
     Surface(
         onClick = onRemove,
         shape = RoundedCornerShape(StashRadius.pill),
@@ -441,6 +447,13 @@ private fun ActiveFilterPill(label: String, onRemove: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
+            if (source != null) {
+                SourceIcon(
+                    source = source,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
@@ -475,6 +488,7 @@ private fun HomeFilterChip(
     selected: Boolean,
     onClick: () -> Unit,
     icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    source: String? = null,
 ) {
     val containerColor by animateColorAsState(
         targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer,
@@ -498,7 +512,12 @@ private fun HomeFilterChip(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            if (icon != null) {
+            if (source != null) {
+                SourceIcon(
+                    source = source,
+                    modifier = Modifier.size(15.dp),
+                )
+            } else if (icon != null) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,

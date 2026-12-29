@@ -71,6 +71,7 @@ import com.stash.app.data.db.CollectionEntity
 import com.stash.app.data.db.SaveEntity
 import com.stash.app.ui.components.EmptyState
 import com.stash.app.ui.components.SaveCard
+import com.stash.app.ui.components.SourceIcon
 import com.stash.app.ui.components.ThumbnailImage
 import com.stash.app.ui.components.sourceLabel
 import com.stash.app.ui.theme.StashMotion
@@ -553,16 +554,28 @@ private fun AddSavesSheet(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Spacer(Modifier.height(2.dp))
-                                    Text(
-                                        text = listOfNotNull(
-                                            save.type.takeIf { it.isNotBlank() },
-                                            fromCollection?.let { "In $it" } ?: sourceLabel(save.source),
-                                        ).joinToString(" · "),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        if (fromCollection == null) {
+                                            SourceIcon(
+                                                source = save.source,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(14.dp),
+                                            )
+                                        }
+                                        Text(
+                                            text = listOfNotNull(
+                                                save.type.takeIf { it.isNotBlank() },
+                                                fromCollection?.let { "In $it" } ?: sourceLabel(save.source),
+                                            ).joinToString(" · "),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
                                 Spacer(Modifier.width(8.dp))
                                 Box(

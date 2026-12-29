@@ -19,7 +19,7 @@ Requires Android 8.0 (API 26) or newer. The APK is self-signed, so Android will 
 - Gemini-powered analysis with configurable model, fallback model, multiple API keys with rotation, and prompt detail level
 - Official covers and metadata for anime/manga (AniList), films/series (TMDB), games (RAWG), and software/products
 - Collections with pins, favourites, custom covers, and recent/favourite ordering
-- Search, favourites, source and type filters, sorting, and Grid 2 / Grid 3 / List layouts
+- Search, favourites, source filters with monochrome platform icons (Instagram, YouTube, TikTok, Web, Photos, Notes), type filters, sorting, and Grid 2 / Grid 3 / List layouts
 - Save detail actions for reanalyze, favourite, copy title/link, tags, collections, and sharing
 - Manual entity correction, duplicate merging, and external links on entity pages
 - Custom type tags that are suggested to the AI for future analyses
