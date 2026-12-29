@@ -9,6 +9,8 @@ sealed interface LookupOutcome {
     data class Ambiguous(val candidates: List<EntityCandidate>) : LookupOutcome
     data object NotFound : LookupOutcome
     data class NeedsKey(val message: String) : LookupOutcome
+    /** Lookup failed with a permanent error for this entity. */
+    data class Failed(val message: String) : LookupOutcome
     /** Network problem, rate limit or server error: try again later. */
     data object Retry : LookupOutcome
 }
@@ -101,7 +103,9 @@ fun providerForCategory(category: String): String = when (category.trim().lowerc
     "anime", "manga", "manhwa" -> EntityProvider.ANILIST
     "film", "series" -> EntityProvider.TMDB
     "game", "games" -> EntityProvider.RAWG
-    "software", "coding" -> EntityProvider.GITHUB
+    "software", "coding", "app", "apps", "application", "applications", "saas",
+    "programming language", "developer tool", "developer tools", "ai tool",
+    "operating system" -> EntityProvider.OFFICIAL
     else -> ""
 }
 
@@ -110,11 +114,12 @@ fun providerLabel(provider: String): String = when (provider) {
     EntityProvider.TMDB -> "TMDB"
     EntityProvider.RAWG -> "RAWG"
     EntityProvider.GITHUB -> "GitHub"
+    EntityProvider.OFFICIAL -> "Official source"
     else -> provider.replaceFirstChar { it.uppercase() }
 }
 
 fun providerNeedsKey(provider: String): Boolean =
-    provider == EntityProvider.TMDB || provider == EntityProvider.RAWG
+    provider == EntityProvider.TMDB || provider == EntityProvider.RAWG || provider == EntityProvider.OFFICIAL
 
 /** Optional attribution link shown wherever a provider's data appears. */
 fun providerAttribution(provider: String): Pair<String, String>? = when (provider) {

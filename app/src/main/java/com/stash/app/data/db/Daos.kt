@@ -166,6 +166,12 @@ interface SaveDao {
     )
     suspend fun applyFetchedThumbnail(id: String, thumbnailPath: String?, aspectRatio: Float)
 
+    @Query("UPDATE saves SET entities = :entities WHERE id = :id")
+    suspend fun updateEntities(id: String, entities: String)
+
+    @Query("UPDATE saves SET entityName = :entityName, entities = :entities WHERE id = :id")
+    suspend fun updateFoundEntity(id: String, entityName: String, entities: String)
+
     @Query("UPDATE saves SET needsThumbnailFetch = 0 WHERE id = :id")
     suspend fun clearNeedsThumbnailFetch(id: String)
 

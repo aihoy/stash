@@ -29,6 +29,8 @@ object EntityStatus {
     const val NOT_FOUND = "not_found"
     /** The provider needs an API key (or rejected the saved one). */
     const val NEEDS_KEY = "needs_key"
+    /** Official lookup failed with a specific error. */
+    const val FAILED = "failed"
     /** No official source for this kind of content; shown with an icon only. */
     const val LOCAL = "local"
 }
@@ -38,6 +40,8 @@ object EntityProvider {
     const val TMDB = "tmdb"
     const val RAWG = "rawg"
     const val GITHUB = "github"
+    /** Official website/store info for software via Gemini web search. */
+    const val OFFICIAL = "official"
 }
 
 @Entity(tableName = "collections")

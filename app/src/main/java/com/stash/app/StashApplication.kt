@@ -15,7 +15,7 @@ class StashApplication : Application() {
     val aiSettings: AiSettingsStore by lazy { AiSettingsStore(this) }
     val providerKeys: ProviderKeysStore by lazy { ProviderKeysStore(this) }
     val database: StashDatabase by lazy { StashDatabase.create(this) }
-    val repository: StashRepository by lazy { StashRepository(this, database, providerKeys) }
+    val repository: StashRepository by lazy { StashRepository(this, database, providerKeys, aiSettings) }
     val analyzer: Analyzer by lazy { Analyzer() }
     val backupManager: BackupManager by lazy { BackupManager(this, database) }
     val alboImporter: AlboImporter by lazy { AlboImporter(this, database) }

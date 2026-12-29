@@ -6,10 +6,13 @@ import androidx.room.withTransaction
 import com.stash.app.data.ai.AiAnalysis
 import com.stash.app.data.ai.AnalysisScheduler
 import com.stash.app.data.ai.GeminiClient
+import com.stash.app.data.ai.IdentifyOutcome
 import com.stash.app.data.ai.TitleOutcome
+import com.stash.app.data.ai.isIdentifiableWorkType
 import com.stash.app.data.db.CollectionEntity
 import com.stash.app.data.db.EntityEntity
 import com.stash.app.data.db.EntityKeys
+import com.stash.app.data.db.EntityProvider
 import com.stash.app.data.db.EntityStatus
 import com.stash.app.data.db.SaveEntity
 import com.stash.app.data.db.SaveStatus
@@ -29,10 +32,12 @@ import com.stash.app.data.fetch.FetchOutcome
 import com.stash.app.data.fetch.FetchedContent
 import com.stash.app.data.fetch.FileDownloader
 import com.stash.app.data.fetch.ImageInfo
+import com.stash.app.data.settings.AiSettingsStore
 import com.stash.app.data.settings.ProviderKeysStore
 import com.stash.app.data.share.LinkResolver
 import com.stash.app.data.share.PendingNotices
 import com.stash.app.data.share.ShareLinks
+import com.stash.app.notifications.AnalysisNotifier
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -45,6 +50,7 @@ class StashRepository(
     context: Context,
     private val database: StashDatabase,
     private val providerKeys: ProviderKeysStore,
+    private val aiSettings: AiSettingsStore,
 ) {
     private val appContext = context.applicationContext
     private val collectionDao = database.collectionDao()
@@ -53,7 +59,7 @@ class StashRepository(
     private val linkResolver = LinkResolver()
     private val contentFetcher = ContentFetcher(appContext)
     private val fileDownloader = FileDownloader(appContext)
-    private val entityResolver = EntityResolver(providerKeys)
+    private val entityResolver = EntityResolver(providerKeys, aiSettings)
     private val titleClient = GeminiClient()
 
     val saves: Flow<List<SaveEntity>> = saveDao.observeAll()
@@ -191,6 +197,7 @@ class StashRepository(
             )
         }
         saveDao.upsertAll(saves)
+        AnalysisNotifier.markPending(appContext, saves.map { it.id })
         return true
     }
 
@@ -209,24 +216,22 @@ class StashRepository(
                     copied += path
                 }
                 val aspectRatio = ImageInfo.aspectRatio(copied.first())
-                saveDao.upsertAll(
-                    listOf(
-                        SaveEntity(
-                            id = UUID.randomUUID().toString(),
-                            title = if (copied.size > 1) "Shared images" else "Shared image",
-                            type = "",
-                            source = "image",
-                            thumbnailPath = copied.first(),
-                            sourceUrl = null,
-                            collectionId = collectionId,
-                            createdAt = System.currentTimeMillis(),
-                            imagePaths = copied.joinToString("\n"),
-                            status = SaveStatus.FETCHED,
-                            aspectRatio = aspectRatio,
-                            titlePrepared = true,
-                        ),
-                    ),
+                val save = SaveEntity(
+                    id = UUID.randomUUID().toString(),
+                    title = if (copied.size > 1) "Shared images" else "Shared image",
+                    type = "",
+                    source = "image",
+                    thumbnailPath = copied.first(),
+                    sourceUrl = null,
+                    collectionId = collectionId,
+                    createdAt = System.currentTimeMillis(),
+                    imagePaths = copied.joinToString("\n"),
+                    status = SaveStatus.FETCHED,
+                    aspectRatio = aspectRatio,
+                    titlePrepared = true,
                 )
+                saveDao.upsertAll(listOf(save))
+                AnalysisNotifier.markPending(appContext, listOf(save.id))
                 true
             } catch (e: CancellationException) {
                 copied.forEach { deleteOwnedFile(it, "images") }
@@ -263,14 +268,26 @@ class StashRepository(
         }
         val existingTypes = saveDao.getAll().mapNotNull { it.type.takeIf(String::isNotBlank) }
         val type = normalizeTypeTag(analysis.type, existingTypes)
+        val entityNames = analysis.entities
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.equals("unknown", ignoreCase = true) }
+            .distinctBy { it.lowercase() }
+            .take(8)
+            .ifEmpty {
+                analysis.entityName.trim()
+                    .takeIf { it.isNotEmpty() && !it.equals("unknown", ignoreCase = true) }
+                    ?.let { listOf(it) }
+                    .orEmpty()
+            }
+        val description = analysis.description.ifBlank { current.description }
         saveDao.applyAnalysisResult(
             id = save.id,
             title = title,
             type = type,
-            description = analysis.description.ifBlank { current.description },
+            description = description,
             tags = analysis.tags.joinToString("\n"),
             takeaways = analysis.keyTakeaways.joinToString("\n"),
-            entities = analysis.entities.joinToString("\n"),
+            entities = entityNames.joinToString("\n"),
             entityName = analysis.entityName,
             confidence = analysis.confidence,
             status = SaveStatus.ANALYZED,
@@ -279,11 +296,220 @@ class StashRepository(
             current.copy(
                 title = title,
                 type = type,
-                entities = analysis.entities.joinToString("\n"),
+                entities = entityNames.joinToString("\n"),
                 entityName = analysis.entityName,
             ),
         )
+        updateEntityFallbackSynopsis(
+            entityNames = entityNames,
+            description = description,
+        )
         if (hasPendingEntityLookups()) EntityLookupScheduler.schedule(appContext)
+        AnalysisNotifier.notifyIfPending(appContext, current.id, title, analysis.entityName)
+    }
+
+    private suspend fun updateEntityFallbackSynopsis(entityNames: List<String>, description: String) {
+        val clean = description.trim()
+        if (clean.isEmpty()) return
+        for (name in entityNames) {
+            val entity = entityDao.getByKey(EntityKeys.of(name)) ?: continue
+            val current = entity.synopsis.trim()
+            if (current.isBlank() || current.equals("null", true) || current.equals("undefined", true)) {
+                entityDao.upsert(entity.copy(synopsis = clean.take(2000)))
+            }
+        }
+    }
+
+    /**
+     * One-time cleanup for saves analyzed before the main-subject rules existed. Those old
+     * saves could list every company or tool that was merely mentioned, so keep only the
+     * primary entity. New saves are left alone because roundups can have several real subjects.
+     */
+    suspend fun sanitizeLegacyEntitiesOnce() {
+        val prefs = appContext.getSharedPreferences("stash_entity_lookup", Context.MODE_PRIVATE)
+        if (prefs.getBoolean("legacy_entities_cleaned", false)) return
+        val saves = saveDao.getAll()
+        for (save in saves) {
+            val primary = save.entityName.trim()
+            if (primary.isBlank() || primary.equals("unknown", ignoreCase = true)) continue
+            val current = save.entities.split('\n').map { it.trim() }.filter { it.isNotEmpty() }
+            if (current != listOf(primary)) {
+                saveDao.updateEntities(save.id, primary)
+            }
+        }
+        pruneOrphanEntities()
+        prefs.edit().putBoolean("legacy_entities_cleaned", true).apply()
+    }
+
+    /** The Native Dock video is about customizing the dock with Good Lock, not One UI itself. */
+    suspend fun repairKnownEntityMistakes() {
+        val saves = saveDao.getAll()
+        var changed = false
+        for (save in saves) {
+            val mixed = listOf(save.title, save.contentText, save.description, save.takeaways, save.sourceUrl.orEmpty())
+                .joinToString("\n")
+            if (mixed.contains("Native Dock on One UI", ignoreCase = true) &&
+                mixed.contains("Good Lock", ignoreCase = true)
+            ) {
+                val updated = save.copy(
+                    type = "Software",
+                    entityName = "Good Lock",
+                    entities = "Good Lock",
+                )
+                if (updated != save) {
+                    saveDao.upsertAll(listOf(updated))
+                    changed = true
+                }
+                continue
+            }
+            val identifiedManga = when {
+                mixed.contains("He Woke Up to a Potato", ignoreCase = true) ||
+                    mixed.contains("Dg71YILhMHB", ignoreCase = true) -> "Shadow of the Supreme"
+                mixed.contains("DhgHnkAk5kZ", ignoreCase = true) -> "My Sister's Best Friend"
+                else -> null
+            }
+            if (identifiedManga != null && (save.type != "Manga" || save.entityName != identifiedManga || save.entities != identifiedManga)) {
+                saveDao.upsertAll(
+                    listOf(
+                        save.copy(
+                            type = "Manga",
+                            entityName = identifiedManga,
+                            entities = identifiedManga,
+                        ),
+                    ),
+                )
+                changed = true
+            }
+        }
+        if (changed) pruneOrphanEntities()
+    }
+
+    /** Move existing software entities to the new official-website lookup (no more random GitHub guesses). */
+    suspend fun resetSoftwareEntitiesToOfficialLookup() {
+        val prefs = appContext.getSharedPreferences("stash_entity_lookup", Context.MODE_PRIVATE)
+        val forceAll = prefs.getInt("software_lookup_version", 0) < 9
+        val now = System.currentTimeMillis()
+        val software = entityDao.getAll().filter {
+            providerForCategory(it.category) == EntityProvider.OFFICIAL &&
+                (forceAll || it.provider != EntityProvider.OFFICIAL)
+        }
+        for (entity in software) {
+            entityDao.upsert(
+                EntityEntity(
+                    entityKey = entity.entityKey,
+                    name = entity.rawName.ifBlank { entity.name },
+                    rawName = entity.rawName.ifBlank { entity.name },
+                    category = entity.category,
+                    provider = EntityProvider.OFFICIAL,
+                    synopsis = if (forceAll) {
+                        ""
+                    } else {
+                        entity.synopsis.takeUnless {
+                            it.isBlank() || it.equals("null", true) || it.equals("undefined", true)
+                        }.orEmpty()
+                    },
+                    updatedAt = now,
+                ),
+            )
+        }
+        if (forceAll) prefs.edit().putInt("software_lookup_version", 9).apply()
+        if (software.isNotEmpty()) backfillEntitySynopses()
+    }
+
+    /** Re-run lookups for old official links that pointed at parked/placeholder pages. */
+    suspend fun resetBrokenOfficialLinks() {
+        val broken = entityDao.getAll().filter { entity ->
+            if (entity.provider != EntityProvider.OFFICIAL || entity.status != EntityStatus.RESOLVED) return@filter false
+            val host = Uri.parse(entity.link).host?.lowercase().orEmpty()
+            entity.coverUrl.contains("wsimg.com/isteam", ignoreCase = true) ||
+                host == "rustyard.com" || host == "www.rustyard.com"
+        }
+        if (broken.isEmpty()) return
+        val now = System.currentTimeMillis()
+        for (entity in broken) {
+            entityDao.upsert(
+                EntityEntity(
+                    entityKey = entity.entityKey,
+                    name = entity.rawName.ifBlank { entity.name },
+                    rawName = entity.rawName.ifBlank { entity.name },
+                    category = entity.category,
+                    provider = EntityProvider.OFFICIAL,
+                    synopsis = entity.synopsis,
+                    updatedAt = now,
+                ),
+            )
+        }
+    }
+
+    /** Give entities a fallback explanation from the AI analysis when the provider had none. */
+    suspend fun backfillEntitySynopses() {
+        for (save in saveDao.getAll()) {
+            val description = save.description.trim()
+            if (description.isEmpty()) continue
+            for (name in save.foundEntityNames()) {
+                val entity = entityDao.getByKey(EntityKeys.of(name)) ?: continue
+                val synopsis = entity.synopsis.trim()
+                val badSynopsis = synopsis.isBlank() || synopsis.equals("null", true) || synopsis.equals("undefined", true)
+                val genres = entity.genres.split(',')
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() && !it.equals("null", true) && !it.equals("undefined", true) }
+                    .joinToString(", ")
+                if (badSynopsis || genres != entity.genres) {
+                    entityDao.upsert(
+                        entity.copy(
+                            synopsis = if (badSynopsis) description.take(2000) else entity.synopsis,
+                            genres = genres,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun identificationPrefs() = appContext.getSharedPreferences("stash_work_identity", Context.MODE_PRIVATE)
+
+    private fun identificationTriedIds(): Set<String> =
+        identificationPrefs().getStringSet("tried_save_ids", emptySet()).orEmpty().toSet()
+
+    /** Analyzed works whose AI analysis left the title as "unknown" and that can be searched for. */
+    suspend fun getPendingWorkIdentifications(): List<SaveEntity> {
+        val tried = identificationTriedIds()
+        return saveDao.getAll()
+            .filter { it.status == SaveStatus.ANALYZED }
+            .filter {
+                val name = it.entityName.trim()
+                name.isEmpty() || name.equals("unknown", ignoreCase = true)
+            }
+            .filter { isIdentifiableWorkType(it.type) }
+            .filter { it.id !in tried }
+            .sortedBy { it.createdAt }
+    }
+
+    suspend fun hasPendingWorkIdentifications(): Boolean = getPendingWorkIdentifications().isNotEmpty()
+
+    suspend fun applyIdentifiedWork(save: SaveEntity, outcome: IdentifyOutcome.Success) {
+        val title = outcome.title.trim()
+        if (title.isEmpty() || title.equals("unknown", ignoreCase = true)) return
+        val current = saveDao.getByIds(listOf(save.id)).firstOrNull() ?: save
+        saveDao.updateFoundEntity(current.id, title, title)
+        ensureEntitiesForSave(current.copy(entityName = title, entities = title))
+        updateEntityFallbackSynopsis(listOf(title), current.description)
+        pruneOrphanEntities()
+        if (hasPendingEntityLookups()) EntityLookupScheduler.schedule(appContext)
+    }
+
+    suspend fun markWorkIdentificationTried(saveId: String) {
+        val tried = identificationTriedIds().toMutableSet()
+        tried += saveId
+        identificationPrefs().edit().putStringSet("tried_save_ids", tried).apply()
+    }
+
+    private fun clearWorkIdentificationTried(saveId: String) {
+        val prefs = identificationPrefs()
+        val tried = identificationTriedIds().toMutableSet()
+        if (tried.remove(saveId)) {
+            prefs.edit().putStringSet("tried_save_ids", tried).apply()
+        }
     }
 
     /** Creates entity rows for all already-analyzed saves (including saves analyzed before step 7). */
@@ -346,6 +572,7 @@ class StashRepository(
      */
     suspend fun lookupPendingEntities(): Boolean {
         val pending = entityDao.getByStatus(EntityStatus.PENDING)
+        val allSaves = saveDao.getAll()
         for (entity in pending) {
             val provider = entity.provider.ifBlank { providerForCategory(entity.category) }
             if (provider.isBlank()) {
@@ -354,18 +581,42 @@ class StashRepository(
                 )
                 continue
             }
-            if (providerNeedsKey(provider) && providerKeys.keyFor(provider).isBlank()) {
+            val hasKey = if (provider == EntityProvider.OFFICIAL) {
+                aiSettings.geminiKey().isNotBlank()
+            } else {
+                providerKeys.keyFor(provider).isNotBlank()
+            }
+            if (providerNeedsKey(provider) && !hasKey) {
+                val message = if (provider == EntityProvider.OFFICIAL) {
+                    "Add your Gemini API key in Settings to look up official software info."
+                } else {
+                    "Add your ${providerLabel(provider)} API key in Settings."
+                }
                 entityDao.upsert(
                     entity.copy(
                         provider = provider,
                         status = EntityStatus.NEEDS_KEY,
-                        statusMessage = "Add your ${providerLabel(provider)} API key in Settings.",
+                        statusMessage = message,
                         updatedAt = System.currentTimeMillis(),
                     ),
                 )
                 continue
             }
-            when (val outcome = entityResolver.lookup(entity.copy(provider = provider))) {
+            val contextText = if (provider == EntityProvider.OFFICIAL) {
+                allSaves.asSequence()
+                    .filter { save ->
+                        save.foundEntityNames().any { EntityKeys.of(it) == entity.entityKey }
+                    }
+                    .flatMap { save ->
+                        sequenceOf(save.title, save.description, save.takeaways)
+                    }
+                    .filter { it.isNotBlank() }
+                    .joinToString("\n")
+                    .take(2200)
+            } else {
+                ""
+            }
+            when (val outcome = entityResolver.lookup(entity.copy(provider = provider), contextText)) {
                 is LookupOutcome.Resolved -> entityDao.upsert(entity.resolvedWith(outcome, provider))
                 is LookupOutcome.Ambiguous -> entityDao.upsert(
                     entity.copy(
@@ -393,6 +644,14 @@ class StashRepository(
                         updatedAt = System.currentTimeMillis(),
                     ),
                 )
+                is LookupOutcome.Failed -> entityDao.upsert(
+                    entity.copy(
+                        provider = provider,
+                        status = EntityStatus.FAILED,
+                        statusMessage = outcome.message.take(300),
+                        updatedAt = System.currentTimeMillis(),
+                    ),
+                )
                 LookupOutcome.Retry -> return true
             }
         }
@@ -401,14 +660,21 @@ class StashRepository(
 
     private fun EntityEntity.resolvedWith(outcome: LookupOutcome.Resolved, provider: String): EntityEntity {
         val details = outcome.details
+        val cleanSynopsis = details.synopsis.trim()
+            .takeUnless { it.isBlank() || it.equals("null", true) || it.equals("undefined", true) }
+            ?: synopsis
+        val cleanGenres = details.genres.split(',')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.equals("null", true) && !it.equals("undefined", true) }
+            .joinToString(", ")
         return copy(
             provider = provider,
             providerId = details.providerId,
             name = details.name.ifBlank { name },
             coverUrl = details.coverUrl,
             year = details.year,
-            genres = details.genres,
-            synopsis = details.synopsis,
+            genres = cleanGenres,
+            synopsis = cleanSynopsis,
             score = details.score,
             link = details.link,
             status = EntityStatus.RESOLVED,
@@ -455,7 +721,7 @@ class StashRepository(
     /** Retry entities that were waiting for this provider's key after the key changes. */
     suspend fun resetEntitiesForProvider(provider: String) {
         val waiting = entityDao.getAll().filter {
-            it.provider == provider && it.status == EntityStatus.NEEDS_KEY
+            it.provider == provider && (it.status == EntityStatus.NEEDS_KEY || it.status == EntityStatus.FAILED)
         }
         waiting.forEach { entity ->
             entityDao.upsert(
@@ -490,6 +756,7 @@ class StashRepository(
     /** Puts a save back in the AI queue. The worker waits if no Gemini key is set. */
     suspend fun reanalyzeSave(id: String) {
         val save = saveDao.getByIds(listOf(id)).firstOrNull() ?: return
+        clearWorkIdentificationTried(save.id)
         saveDao.updateStatusWithMessage(save.id, SaveStatus.FETCHED, "")
         AnalysisScheduler.schedule(appContext)
     }

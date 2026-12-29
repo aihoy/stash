@@ -1,5 +1,6 @@
 package com.stash.app.ui.screens
 
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -26,10 +27,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -207,6 +210,11 @@ private fun EntityHeader(
         when (entity.status) {
             EntityStatus.RESOLVED -> ResolvedInfo(entity, onOpenLink)
             EntityStatus.PICK -> CandidatePicker(entity, onPickCandidate, onRetry)
+            EntityStatus.FAILED -> StatusWithRetry(
+                message = entity.statusMessage.ifBlank { "Couldn't load official info." },
+                entityKey = entity.entityKey,
+                onRetry = onRetry,
+            )
             EntityStatus.NEEDS_KEY -> StatusWithRetry(
                 message = entity.statusMessage.ifBlank {
                     "Add your ${providerLabel(entity.provider)} API key in Settings."
@@ -214,11 +222,21 @@ private fun EntityHeader(
                 entityKey = entity.entityKey,
                 onRetry = onRetry,
             )
-            EntityStatus.NOT_FOUND -> StatusWithRetry(
-                message = "No official match found for \"${entity.rawName}\".",
-                entityKey = entity.entityKey,
-                onRetry = onRetry,
-            )
+            EntityStatus.NOT_FOUND -> Column {
+                if (entity.synopsis.isNotBlank()) {
+                    Text(
+                        text = entity.synopsis,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(14.dp))
+                }
+                StatusWithRetry(
+                    message = "No official match found for \"${entity.rawName}\".",
+                    entityKey = entity.entityKey,
+                    onRetry = onRetry,
+                )
+            }
             EntityStatus.PENDING -> Row(verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(18.dp),
@@ -232,12 +250,82 @@ private fun EntityHeader(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            else -> Text(
-                text = "No official source for this kind of content.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            else -> Column {
+                if (entity.synopsis.isNotBlank()) {
+                    Text(
+                        text = entity.synopsis,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                }
+                Text(
+                    text = "No official source for this kind of content.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        val isProduct = entity.category.equals("Product", ignoreCase = true)
+        val canBrowse = isProduct ||
+            (entity.link.isBlank() && entity.status != EntityStatus.PENDING)
+        if (canBrowse) {
+            if (entity.link.isNotBlank() || entity.status == EntityStatus.RESOLVED) {
+                Spacer(Modifier.height(10.dp))
+            } else {
+                Spacer(Modifier.height(16.dp))
+            }
+            BrowserSearchButton(
+                entity = entity,
+                primary = entity.link.isBlank() && entity.status != EntityStatus.RESOLVED,
+                onOpenLink = onOpenLink,
             )
         }
+    }
+}
+
+private fun browserSearchUrl(entity: EntityEntity): String {
+    val name = entity.name.trim().ifBlank { entity.rawName.trim() }
+    val query = if (entity.category.equals("Product", ignoreCase = true)) "$name buy" else name
+    return "https://www.google.com/search?q=" + Uri.encode(query)
+}
+
+@Composable
+private fun BrowserSearchButton(
+    entity: EntityEntity,
+    primary: Boolean,
+    onOpenLink: (String) -> Unit,
+) {
+    val label = if (entity.category.equals("Product", ignoreCase = true)) "Shop in browser" else "Search in browser"
+    val onClick = { onOpenLink(browserSearchUrl(entity)) }
+    val content: @Composable () -> Unit = {
+        Icon(
+            imageVector = Icons.Rounded.Search,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
+    val padding = PaddingValues(horizontal = 20.dp, vertical = 10.dp)
+    val shape = RoundedCornerShape(50)
+    if (primary) {
+        Button(onClick = onClick, shape = shape, contentPadding = padding) { content() }
+    } else {
+        OutlinedButton(onClick = onClick, shape = shape, contentPadding = padding) { content() }
+    }
+}
+
+private fun linkButtonLabel(link: String): String {
+    val host = Uri.parse(link).host?.lowercase().orEmpty()
+    return when {
+        host == "github.com" || host.endsWith(".github.com") -> "Open GitHub"
+        host.contains("galaxystore") || host == "play.google.com" || host == "apps.apple.com" -> "Open store page"
+        else -> "Open website"
     }
 }
 
@@ -289,6 +377,13 @@ private fun ResolvedInfo(entity: EntityEntity, onOpenLink: (String) -> Unit) {
     if (entity.synopsis.isNotBlank()) {
         Spacer(Modifier.height(16.dp))
         Text(
+            text = "ABOUT",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            letterSpacing = 1.4.sp,
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
             text = entity.synopsis,
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -302,7 +397,7 @@ private fun ResolvedInfo(entity: EntityEntity, onOpenLink: (String) -> Unit) {
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
         ) {
             Text(
-                text = "Open link",
+                text = if (entity.provider == "official") linkButtonLabel(entity.link) else "Open link",
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -341,6 +436,14 @@ private fun CandidatePicker(
         return
     }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (entity.synopsis.isNotBlank()) {
+            Text(
+                text = entity.synopsis,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(4.dp))
+        }
         Text(
             text = "Which one is this?",
             style = MaterialTheme.typography.titleMedium,

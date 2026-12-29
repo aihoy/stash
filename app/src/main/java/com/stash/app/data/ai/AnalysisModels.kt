@@ -22,6 +22,25 @@ sealed interface TitleOutcome {
     data class PermanentError(val message: String) : TitleOutcome
 }
 
+data class SoftwareSearchInfo(
+    val name: String,
+    val officialUrl: String,
+    val description: String,
+    val developer: String,
+    val year: String,
+    val categories: List<String>,
+    val candidateUrls: List<String> = emptyList(),
+)
+
+/** Result of finding official website info for a software entity with Google Search grounding. */
+sealed interface SoftwareSearchOutcome {
+    data class Success(val info: SoftwareSearchInfo?) : SoftwareSearchOutcome
+    data class AuthOrConfigError(val message: String) : SoftwareSearchOutcome
+    data class RateLimited(val retryAfterSeconds: Long? = null) : SoftwareSearchOutcome
+    data object TransientError : SoftwareSearchOutcome
+    data class PermanentError(val message: String) : SoftwareSearchOutcome
+}
+
 sealed interface AnalysisOutcome {
     data class Success(val analysis: AiAnalysis) : AnalysisOutcome
     /** Key or model problem: stop working until Settings is fixed. */
@@ -31,6 +50,24 @@ sealed interface AnalysisOutcome {
     data object TransientError : AnalysisOutcome
     /** This particular save cannot be analyzed (bad response, content error). */
     data class PermanentError(val message: String) : AnalysisOutcome
+}
+
+/** Result of a second-pass search for the name of a work the first analysis could not identify. */
+sealed interface IdentifyOutcome {
+    data class Success(val title: String, val alternativeTitles: List<String> = emptyList()) : IdentifyOutcome
+    data object NotFound : IdentifyOutcome
+    data class AuthOrConfigError(val message: String) : IdentifyOutcome
+    data class RateLimited(val retryAfterSeconds: Long? = null) : IdentifyOutcome
+    data object TransientError : IdentifyOutcome
+    data class PermanentError(val message: String) : IdentifyOutcome
+}
+
+/** Content types that can be identified by searching for a specific published work. */
+fun isIdentifiableWorkType(type: String): Boolean {
+    val key = type.trim().lowercase()
+    if (key.isEmpty()) return false
+    return key in setOf("film", "movie", "series", "tv series", "game", "games", "book") ||
+        listOf("anime", "manga", "manhwa", "manhua", "webtoon", "novel", "comic").any { it in key }
 }
 
 sealed interface KeyTestResult {

@@ -13,6 +13,43 @@ class Analyzer(private val client: GeminiClient = GeminiClient()) {
         model: String,
         existingTypes: List<String>,
     ): AnalysisOutcome {
+        val media = mediaSources(save)
+        val details = buildDetails(save, existingTypes)
+        return client.analyze(
+            apiKey = apiKey,
+            model = model,
+            promptText = "$INSTRUCTIONS\n\nSaved item details:\n$details",
+            imagePaths = media.images,
+            videoPaths = media.videos,
+            youtubeUrl = media.youtubeUrl,
+            identifyContext = details,
+        )
+    }
+
+    /** Second-pass search for a work the first analysis left as "unknown". */
+    suspend fun identifyWork(
+        save: SaveEntity,
+        apiKey: String,
+        model: String,
+    ): IdentifyOutcome {
+        val media = mediaSources(save)
+        return client.identifyWork(
+            apiKey = apiKey,
+            model = model,
+            contextText = buildDetails(save, emptyList()),
+            imagePaths = media.images,
+            videoPaths = media.videos,
+            youtubeUrl = media.youtubeUrl,
+        )
+    }
+
+    private data class MediaSources(
+        val images: List<String>,
+        val videos: List<String>,
+        val youtubeUrl: String?,
+    )
+
+    private fun mediaSources(save: SaveEntity): MediaSources {
         val images = mutableListOf<String>()
         val localImages = save.images
         if (localImages.isNotEmpty()) {
@@ -25,18 +62,11 @@ class Analyzer(private val client: GeminiClient = GeminiClient()) {
         if (save.source == "youtube" && youtubeUrl == null) {
             save.thumbnailPath?.takeIf { it.isNotBlank() }?.let { images += it }
         }
-        return client.analyze(
-            apiKey = apiKey,
-            model = model,
-            promptText = buildPrompt(save, existingTypes),
-            imagePaths = images.distinct(),
-            videoPaths = videos,
-            youtubeUrl = youtubeUrl,
-        )
+        return MediaSources(images.distinct(), videos, youtubeUrl)
     }
 
-    private fun buildPrompt(save: SaveEntity, existingTypes: List<String>): String {
-        val details = buildString {
+    private fun buildDetails(save: SaveEntity, existingTypes: List<String>): String {
+        return buildString {
             appendLine("Source: ${save.source}")
             save.sourceUrl?.takeIf { it.isNotBlank() }?.let { appendLine("URL: $it") }
             save.author.takeIf { it.isNotBlank() }?.let { appendLine("Author: $it") }
@@ -57,10 +87,10 @@ class Analyzer(private val client: GeminiClient = GeminiClient()) {
             save.note.takeIf { it.isNotBlank() }?.let { appendLine("User note: $it") }
             if (save.source == "image") appendLine("The user shared the attached image(s) with no caption.")
             if (save.source == "text" && save.contentText.isBlank()) appendLine("The user saved this as a quick text note.")
+            save.type.takeIf { it.isNotBlank() }?.let { appendLine("Type tag: $it") }
             val existing = if (existingTypes.isEmpty()) "(none yet)" else existingTypes.joinToString(", ")
             appendLine("Existing type tags in this library: $existing")
         }
-        return "$INSTRUCTIONS\n\nSaved item details:\n$details"
     }
 
     private fun youtubeWatchUrl(url: String?): String? {
@@ -92,13 +122,13 @@ class Analyzer(private val client: GeminiClient = GeminiClient()) {
             - title: follow the original-title rules exactly. If the original title is already in English, copy it character-for-character (never rewrite, shorten, clean or add punctuation; keep emojis). If the original title is not in English, translate it into English as literally as possible without summarizing. If there is no original title (an Instagram/TikTok caption with no usable first line), write a short, specific English title saying what the post shows; never output generic titles like Video, Post, Reel or Instagram video.
             - title_is_english: true only when the original title was already in English and copied unchanged; false when it was translated or newly created.
             - Write every other field in English: description, key_takeaways, tags, type, entity_name and entities. For an official English name of a work, use that exact official English name.
-            - type: pick ONE short, singular, Title Case tag describing what the content is about, in English. For an anime use Anime; for manga use Manga; for a TV series use Series; for a film use Film; for a game use Game; for software use Software. Do not classify by the medium of the post: a video about a novel must be tagged Novel, not Video. Other good tags are Novel, Coding, Recipe, Workout, Product, Place. Never use generic words like Video, Image, Post or Link.
+            - type: pick ONE short, singular, Title Case tag describing what the content is about, in English. For an anime use Anime; for manga use Manga; for a TV series use Series; for a film use Film; for a game use Game; for software, apps, programs, coding languages or software tools use Software. Do not classify by the medium of the post: a video about a novel must be tagged Novel, not Video. A video that demonstrates or gives tips about an app, launcher, customization module or software tool must be tagged Software, not Product. Other good tags are Novel, Coding, Recipe, Workout, Product, Place. Never use generic words like Video, Image, Post or Link.
             - Reuse an existing type tag from the library list below (exactly as written) when it fits the content; if none fits, create a new singular tag. Keep tags singular and consistent.
-            - entity_name: the single main named work, product, place or subject using its official English name (for example "Grand Theft Auto VI"), or "unknown". This is the found name shown on the item card, separate from the title.
+            - entity_name: the primary main named work, product, place or subject using its official English name (for example "Grand Theft Auto VI" or "Rattle"), or "unknown". This is the found name shown on the item card, separate from the title, and must be the first item in entities.
             - description: 1-3 plain English sentences about what the item is and what the content shows or says.
             - key_takeaways: short list of the most useful concrete points from the content in English (empty list if none).
             - tags: short lowercase English topical keywords.
-            - entities: every named work, product, place or person that is clearly featured as a subject, using official English names; there may be several. Include entity_name when known.
+            - entities: ALL genuinely main named works/products the content is actually about, using official English names, with entity_name first (at most 8). A video focused on one thing returns ONLY that one. A roundup, comparison, list or tutorial that genuinely features several specific named works — for example "best 4 AI app builders" covering four named apps — returns each of those featured works. NEVER include passing mentions: companies, platforms, programming languages, sponsors, people, or apps/tools that are merely shown, compared, used or referenced in passing. Example: a video about the Rattle coding language returns ["Rattle"] only — never Anthropic, Discord, Rust, C, Python, Google or GitHub. A video about T3 Code returns ["T3 Code"] only, not Claude, Codex, OpenCode or Pi.
             - confidence: 0 to 1 for how confident you are in the identified entity.
             Return only JSON.
         """.trimIndent()

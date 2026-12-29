@@ -12,6 +12,7 @@ import com.stash.app.StashApplication
 import com.stash.app.data.StashRepository
 import com.stash.app.data.ai.AnalysisScheduler
 import com.stash.app.data.ai.GeminiClient
+import com.stash.app.data.ai.IdentifyScheduler
 import com.stash.app.data.ai.KeyTestResult
 import com.stash.app.data.ai.TitleFixScheduler
 import com.stash.app.data.backup.AlboImportResult
@@ -104,6 +105,9 @@ class AiSettingsViewModel(
         repository.retryFailedAnalyses()
         AnalysisScheduler.schedule(appContext)
         if (repository.hasPendingTitleFixes()) TitleFixScheduler.schedule(appContext)
+        if (repository.hasPendingWorkIdentifications()) IdentifyScheduler.schedule(appContext)
+        repository.resetEntitiesForProvider(EntityProvider.OFFICIAL)
+        if (repository.hasPendingEntityLookups()) EntityLookupScheduler.schedule(appContext)
     }
 
     fun testKey() {

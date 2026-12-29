@@ -64,6 +64,8 @@ fun StashApp(
     onAccentSelected: (AccentColor) -> Unit,
     viewModel: StashViewModel,
     aiViewModel: AiSettingsViewModel,
+    openSaveId: String? = null,
+    onOpenSaveHandled: () -> Unit = {},
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -77,6 +79,16 @@ fun StashApp(
     val entities by viewModel.entities.collectAsStateWithLifecycle()
     val videoLoading by viewModel.videoLoading.collectAsStateWithLifecycle()
     val videoErrors by viewModel.videoErrors.collectAsStateWithLifecycle()
+
+    LaunchedEffect(openSaveId, saves) {
+        val id = openSaveId ?: return@LaunchedEffect
+        if (saves.any { it.id == id }) {
+            navController.navigate(saveRoute(id)) {
+                launchSingleTop = true
+            }
+            onOpenSaveHandled()
+        }
+    }
 
     val openSave: (SaveEntity) -> Unit = { save ->
         navController.navigate(saveRoute(save.id)) {

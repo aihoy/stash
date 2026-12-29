@@ -197,6 +197,244 @@ class GeminiClient {
         )
         .put("required", JSONArray(listOf("title", "original_is_english")))
 
+    /** Finds the official website and plain-English description for a software app via Google Search. */
+    suspend fun searchSoftwareInfo(
+        apiKey: String,
+        model: String,
+        name: String,
+        contextText: String,
+    ): SoftwareSearchOutcome {
+        val first = searchSoftwareInfoOnce(apiKey, model, name, contextText)
+        if (first is SoftwareSearchOutcome.PermanentError &&
+            model != SOFTWARE_SEARCH_FALLBACK_MODEL &&
+            (first.message.contains("tool", ignoreCase = true) ||
+                first.message.contains("google_search", ignoreCase = true) ||
+                first.message.contains("not supported", ignoreCase = true))
+        ) {
+            return searchSoftwareInfoOnce(apiKey, SOFTWARE_SEARCH_FALLBACK_MODEL, name, contextText)
+        }
+        return first
+    }
+
+    private suspend fun searchSoftwareInfoOnce(
+        apiKey: String,
+        model: String,
+        name: String,
+        contextText: String,
+    ): SoftwareSearchOutcome = withContext(Dispatchers.IO) {
+        val prompt = buildString {
+            appendLine("Find the OFFICIAL product page for the software/app called \"$name\".")
+            appendLine("Use Google Search to verify it. The saved post was about it; use this context to identify the right product: ${contextText.replace(Regex("""\s+"""), " ").trim().take(1200)}")
+            appendLine("Rules:")
+            appendLine("- official_url must be the official product website, official app store listing (Samsung Galaxy Store, Google Play, App Store) or the official GitHub repository if there is no separate website. Prefer the official website over GitHub.")
+            appendLine("- Never return a fork, unrelated repository, fan site, tutorial or wiki.")
+            appendLine("- If you cannot verify an official result, set found=false and leave the fields empty.")
+            appendLine("- description: 2-4 plain English sentences explaining what the software/app is and what it does, using facts from the official result.")
+            appendLine("- categories: 1-3 short category labels describing the kind of software (e.g. \"Coding agent control plane\", \"Programming language\", \"Android customization app\"). Do not list programming languages or GitHub topics.")
+            appendLine("- year: first release year if known, else empty string.")
+            appendLine("Return only JSON.")
+        }
+        val body = JSONObject()
+            .put("model", model)
+            .put("store", false)
+            .put("input", JSONArray().put(JSONObject().put("type", "text").put("text", prompt)))
+            .put("tools", JSONArray().put(JSONObject().put("type", "google_search")))
+            .put(
+                "response_format",
+                JSONObject()
+                    .put("type", "text")
+                    .put("mime_type", "application/json")
+                    .put("schema", softwareSchema()),
+            )
+        try {
+            postSoftwareWithRetry(apiKey, body)
+        } catch (e: IOException) {
+            SoftwareSearchOutcome.TransientError
+        } catch (e: Exception) {
+            SoftwareSearchOutcome.PermanentError("Couldn't prepare the software search")
+        }
+    }
+
+    /** Fallback using the model's own knowledge when search grounding has no quota. URLs are verified afterwards. */
+    suspend fun searchSoftwareInfoTextOnly(
+        apiKey: String,
+        model: String,
+        name: String,
+        contextText: String,
+    ): SoftwareSearchOutcome = withContext(Dispatchers.IO) {
+        val prompt = buildString {
+            appendLine("Identify the software/app called \"$name\" and return its official website info.")
+            appendLine("Context from the saved post: ${contextText.replace(Regex("""\s+"""), " ").trim().take(1200)}")
+            appendLine("Rules:")
+            appendLine("- Use your knowledge; do not invent URLs you are not confident exist.")
+            appendLine("- official_url: the official product website. If there is no separate official website, use the official app store listing (Samsung Galaxy Store, Google Play, App Store) or the official GitHub repository.")
+            appendLine("- other_urls: up to 3 alternative official URLs (official GitHub repo, official store page, official docs). They are verified by the app.")
+            appendLine("- Never return forks, unrelated repos, fan sites, tutorials or wikis.")
+            appendLine("- If you don't know the software, set found=false.")
+            appendLine("- description: 2-4 plain English sentences explaining what it is and what it does.")
+            appendLine("- categories: 1-3 short category labels (e.g. \"Coding agent control plane\", \"Programming language\", \"Android customization app\"). Never list programming languages as categories.")
+            appendLine("- year: first release year if known, else empty.")
+            appendLine("Return only JSON.")
+        }
+        val body = JSONObject()
+            .put("model", model)
+            .put("store", false)
+            .put("input", JSONArray().put(JSONObject().put("type", "text").put("text", prompt)))
+            .put(
+                "response_format",
+                JSONObject()
+                    .put("type", "text")
+                    .put("mime_type", "application/json")
+                    .put("schema", softwareSchema()),
+            )
+        try {
+            postSoftwareWithRetry(apiKey, body)
+        } catch (e: IOException) {
+            SoftwareSearchOutcome.TransientError
+        } catch (e: Exception) {
+            SoftwareSearchOutcome.PermanentError("Couldn't prepare the software info request")
+        }
+    }
+
+    private suspend fun postSoftwareWithRetry(apiKey: String, body: JSONObject): SoftwareSearchOutcome {
+        var attempt = 0
+        while (true) {
+            val outcome = postSoftwareOnce(apiKey, body)
+            val retryable = outcome is SoftwareSearchOutcome.RateLimited || outcome is SoftwareSearchOutcome.TransientError
+            if (!retryable || attempt >= MAX_INLINE_RETRIES) return outcome
+            val waitSeconds = when (outcome) {
+                is SoftwareSearchOutcome.RateLimited -> outcome.retryAfterSeconds ?: (2L shl attempt)
+                else -> 2L shl attempt
+            }
+            if (waitSeconds > 25L) return outcome
+            delay(waitSeconds * 1000L + (0..400).random())
+            attempt++
+        }
+    }
+
+    private fun postSoftwareOnce(apiKey: String, body: JSONObject): SoftwareSearchOutcome {
+        val request = Request.Builder()
+            .url("$BASE/interactions")
+            .header("x-goog-api-key", apiKey)
+            .header("Content-Type", "application/json")
+            .header("Api-Revision", API_REVISION)
+            .post(body.toString().toRequestBody(JSON_MEDIA))
+            .build()
+        return try {
+            client.newCall(request).execute().use { response ->
+                val text = response.body.string()
+                if (!response.isSuccessful) {
+                    return when (val outcome = classifyError(response.code, text, response.header("Retry-After"), apiKey)) {
+                        is AnalysisOutcome.AuthOrConfigError -> SoftwareSearchOutcome.AuthOrConfigError(outcome.message)
+                        is AnalysisOutcome.RateLimited -> SoftwareSearchOutcome.RateLimited(outcome.retryAfterSeconds)
+                        AnalysisOutcome.TransientError -> SoftwareSearchOutcome.TransientError
+                        is AnalysisOutcome.PermanentError -> SoftwareSearchOutcome.PermanentError(outcome.message)
+                        else -> SoftwareSearchOutcome.PermanentError("Search failed (${response.code})")
+                    }
+                }
+                parseSoftwareResponse(extractOutputText(text))
+                    ?: SoftwareSearchOutcome.PermanentError("Couldn't read the software search response")
+            }
+        } catch (e: IOException) {
+            SoftwareSearchOutcome.TransientError
+        } catch (e: Exception) {
+            SoftwareSearchOutcome.PermanentError("Unexpected search error")
+        }
+    }
+
+    private fun parseSoftwareResponse(raw: String): SoftwareSearchOutcome? {
+        var text = raw.trim()
+        if (text.startsWith("```")) {
+            text = text.removePrefix("```json").removePrefix("```").trim()
+            if (text.endsWith("```")) text = text.dropLast(3).trim()
+        }
+        val start = text.indexOf('{')
+        val end = text.lastIndexOf('}')
+        if (start < 0 || end <= start) return null
+        return try {
+            val obj = JSONObject(text.substring(start, end + 1))
+            if (!obj.optBoolean("found", false)) return SoftwareSearchOutcome.Success(null)
+            val url = obj.optString("official_url").trim()
+            if (!url.startsWith("http://") && !url.startsWith("https://")) {
+                return SoftwareSearchOutcome.Success(null)
+            }
+            val categories = mutableListOf<String>()
+            obj.optJSONArray("categories")?.let { array ->
+                for (i in 0 until array.length()) {
+                    val value = array.optString(i).trim()
+                    if (value.isNotEmpty() && !value.equals("null", ignoreCase = true)) categories += value
+                }
+            }
+            val extraUrls = mutableListOf<String>()
+            obj.optJSONArray("other_urls")?.let { array ->
+                for (i in 0 until array.length()) {
+                    val value = array.optString(i).trim()
+                    if (value.startsWith("http://") || value.startsWith("https://")) extraUrls += value
+                }
+            }
+            SoftwareSearchOutcome.Success(
+                SoftwareSearchInfo(
+                    name = obj.optString("name").trim().takeIf { it.isNotEmpty() && !it.equals("null", true) }.orEmpty(),
+                    officialUrl = url,
+                    description = obj.optString("description").trim().takeIf { it.isNotEmpty() && !it.equals("null", true) }.orEmpty(),
+                    developer = obj.optString("developer").trim().takeIf { it.isNotEmpty() && !it.equals("null", true) }.orEmpty(),
+                    year = obj.optString("year").trim().takeIf { it.isNotEmpty() && !it.equals("null", true) }.orEmpty(),
+                    categories = categories.take(3),
+                    candidateUrls = extraUrls.take(3),
+                ),
+            )
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun identifySchema(): JSONObject = JSONObject()
+        .put("type", "object")
+        .put(
+            "properties",
+            JSONObject()
+                .put("found", JSONObject().put("type", "boolean"))
+                .put("title", JSONObject().put("type", "string"))
+                .put(
+                    "alternative_titles",
+                    JSONObject()
+                        .put("type", "array")
+                        .put("items", JSONObject().put("type", "string")),
+                ),
+        )
+        .put("required", JSONArray(listOf("found", "title", "alternative_titles")))
+
+    private fun softwareSchema(): JSONObject = JSONObject()
+        .put("type", "object")
+        .put(
+            "properties",
+            JSONObject()
+                .put("found", JSONObject().put("type", "boolean"))
+                .put("name", JSONObject().put("type", "string"))
+                .put("official_url", JSONObject().put("type", "string"))
+                .put("description", JSONObject().put("type", "string"))
+                .put("developer", JSONObject().put("type", "string"))
+                .put("year", JSONObject().put("type", "string"))
+                .put(
+                    "categories",
+                    JSONObject()
+                        .put("type", "array")
+                        .put("items", JSONObject().put("type", "string")),
+                )
+                .put(
+                    "other_urls",
+                    JSONObject()
+                        .put("type", "array")
+                        .put("items", JSONObject().put("type", "string")),
+                ),
+        )
+        .put(
+            "required",
+            JSONArray(
+                listOf("found", "name", "official_url", "description", "developer", "year", "categories", "other_urls"),
+            ),
+        )
+
     suspend fun analyze(
         apiKey: String,
         model: String,
@@ -204,10 +442,108 @@ class GeminiClient {
         imagePaths: List<String>,
         videoPaths: List<String>,
         youtubeUrl: String?,
+        identifyContext: String? = null,
     ): AnalysisOutcome = withContext(Dispatchers.IO) {
-        val uploaded = mutableListOf<String>()
+        var uploaded = emptyList<String>()
         try {
-            val parts = JSONArray()
+            val built = buildMediaParts(apiKey, imagePaths, videoPaths, youtubeUrl)
+            if (built is MediaPartsOutcome.Error) return@withContext built.outcome
+            val ready = built as MediaPartsOutcome.Ready
+            uploaded = ready.uploaded
+            val parts = ready.parts
+            parts.put(JSONObject().put("type", "text").put("text", promptText))
+
+            val body = JSONObject()
+                .put("model", model)
+                .put("store", false)
+                .put("input", parts)
+                .put(
+                    "response_format",
+                    JSONObject()
+                        .put("type", "text")
+                        .put("mime_type", "application/json")
+                        .put("schema", responseSchema()),
+                )
+            val outcome = postInteractionWithRetry(apiKey, body)
+            if (outcome is AnalysisOutcome.Success && identifyContext != null) {
+                val analysis = outcome.analysis
+                if (
+                    analysis.entityName.equals(UNKNOWN, ignoreCase = true) &&
+                    isIdentifiableWorkType(analysis.type)
+                ) {
+                    val identified = requestIdentification(apiKey, model, parts, identifyContext, analysis)
+                    if (identified is IdentifyOutcome.Success) {
+                        return@withContext AnalysisOutcome.Success(
+                            analysis.copy(
+                                entityName = identified.title,
+                                entities = listOf(identified.title),
+                            ),
+                        )
+                    }
+                }
+            }
+            outcome
+        } catch (e: IOException) {
+            AnalysisOutcome.TransientError
+        } catch (e: Exception) {
+            AnalysisOutcome.PermanentError("Couldn't prepare the request")
+        } finally {
+            uploaded.forEach { name -> deleteFile(apiKey, name) }
+        }
+    }
+
+    /** Second pass for saves whose first analysis did not identify the work. */
+    suspend fun identifyWork(
+        apiKey: String,
+        model: String,
+        contextText: String,
+        imagePaths: List<String>,
+        videoPaths: List<String>,
+        youtubeUrl: String?,
+    ): IdentifyOutcome = withContext(Dispatchers.IO) {
+        var uploaded = emptyList<String>()
+        try {
+            when (val built = buildMediaParts(apiKey, imagePaths, videoPaths, youtubeUrl)) {
+                is MediaPartsOutcome.Error -> analysisToIdentifyOutcome(built.outcome)
+                is MediaPartsOutcome.Ready -> {
+                    uploaded = built.uploaded
+                    requestIdentification(apiKey, model, built.parts, contextText, null)
+                }
+            }
+        } catch (e: IOException) {
+            IdentifyOutcome.TransientError
+        } catch (e: Exception) {
+            IdentifyOutcome.PermanentError("Couldn't prepare the identification request")
+        } finally {
+            uploaded.forEach { name -> deleteFile(apiKey, name) }
+        }
+    }
+
+    private fun analysisToIdentifyOutcome(outcome: AnalysisOutcome): IdentifyOutcome = when (outcome) {
+        is AnalysisOutcome.AuthOrConfigError -> IdentifyOutcome.AuthOrConfigError(outcome.message)
+        is AnalysisOutcome.RateLimited -> IdentifyOutcome.RateLimited(outcome.retryAfterSeconds)
+        AnalysisOutcome.TransientError -> IdentifyOutcome.TransientError
+        is AnalysisOutcome.PermanentError -> IdentifyOutcome.PermanentError(outcome.message)
+        is AnalysisOutcome.Success -> IdentifyOutcome.Success(outcome.analysis.entityName)
+    }
+
+    private sealed interface MediaPartsOutcome {
+        data class Ready(val parts: JSONArray, val uploaded: List<String>) : MediaPartsOutcome
+        data class Error(val outcome: AnalysisOutcome) : MediaPartsOutcome
+    }
+
+    private suspend fun buildMediaParts(
+        apiKey: String,
+        imagePaths: List<String>,
+        videoPaths: List<String>,
+        youtubeUrl: String?,
+    ): MediaPartsOutcome {
+        val parts = JSONArray()
+        val uploaded = mutableListOf<String>()
+        fun cleanup() {
+            uploaded.forEach { name -> deleteFile(apiKey, name) }
+        }
+        return try {
             val totalImageBytes = imagePaths.sumOf { File(it).length().coerceAtLeast(0L) }
             if (totalImageBytes <= MAX_INLINE_IMAGE_BYTES) {
                 for (path in imagePaths) {
@@ -235,7 +571,10 @@ class GeminiClient {
                                     .put("mime_type", mime),
                             )
                         }
-                        is UploadOutcome.Error -> return@withContext result.outcome
+                        is UploadOutcome.Error -> {
+                            cleanup()
+                            return MediaPartsOutcome.Error(result.outcome)
+                        }
                     }
                 }
             }
@@ -253,32 +592,151 @@ class GeminiClient {
                                 .put("mime_type", mime),
                         )
                     }
-                    is UploadOutcome.Error -> return@withContext result.outcome
+                    is UploadOutcome.Error -> {
+                        cleanup()
+                        return MediaPartsOutcome.Error(result.outcome)
+                    }
                 }
             }
             if (!youtubeUrl.isNullOrBlank()) {
                 parts.put(JSONObject().put("type", "video").put("uri", youtubeUrl))
             }
-            parts.put(JSONObject().put("type", "text").put("text", promptText))
-
-            val body = JSONObject()
-                .put("model", model)
-                .put("store", false)
-                .put("input", parts)
-                .put(
-                    "response_format",
-                    JSONObject()
-                        .put("type", "text")
-                        .put("mime_type", "application/json")
-                        .put("schema", responseSchema()),
-                )
-            postInteractionWithRetry(apiKey, body)
+            MediaPartsOutcome.Ready(parts, uploaded)
         } catch (e: IOException) {
-            AnalysisOutcome.TransientError
+            cleanup()
+            MediaPartsOutcome.Error(AnalysisOutcome.TransientError)
         } catch (e: Exception) {
-            AnalysisOutcome.PermanentError("Couldn't prepare the request")
-        } finally {
-            uploaded.forEach { name -> deleteFile(apiKey, name) }
+            cleanup()
+            MediaPartsOutcome.Error(AnalysisOutcome.PermanentError("Couldn't prepare the media"))
+        }
+    }
+
+    private suspend fun requestIdentification(
+        apiKey: String,
+        model: String,
+        mediaParts: JSONArray,
+        contextText: String,
+        analysis: AiAnalysis?,
+    ): IdentifyOutcome {
+        val media = JSONArray()
+        for (index in 0 until mediaParts.length()) {
+            val part = mediaParts.optJSONObject(index) ?: continue
+            if (part.optString("type") != "text") media.put(part)
+        }
+        val prompt = buildIdentifyPrompt(contextText, analysis)
+        return postIdentifyWithRetry(apiKey, model, media, prompt)
+    }
+
+    private fun buildIdentifyPrompt(contextText: String, analysis: AiAnalysis?): String = buildString {
+        appendLine("Identify the exact published work shown in the attached media and saved post.")
+        appendLine()
+        appendLine("Saved post details:")
+        appendLine(contextText.trim().take(3000))
+        if (analysis != null) {
+            appendLine()
+            appendLine("First-pass analysis:")
+            appendLine("Type: ${analysis.type}")
+            if (analysis.description.isNotBlank()) appendLine("Description: ${analysis.description}")
+            if (analysis.keyTakeaways.isNotEmpty()) appendLine("Key points: ${analysis.keyTakeaways.joinToString(" | ")}")
+        }
+        appendLine()
+        appendLine("Rules:")
+        appendLine("- Use Google Search to verify the exact work. Look carefully at names, dialogue, characters, art style and plot in the media.")
+        appendLine("- title: the official English release title if one exists, otherwise the commonly used English or romanized title.")
+        appendLine("- alternative_titles: up to 5 other commonly used names (romaji, native, scanlation title).")
+        appendLine("- Only set found=true when you are confident this is the exact same work; never guess a different series.")
+        appendLine("- If you genuinely cannot identify it, set found=false and title=\"\".")
+        appendLine("Return only JSON.")
+    }
+
+    private suspend fun postIdentifyWithRetry(
+        apiKey: String,
+        model: String,
+        media: JSONArray,
+        prompt: String,
+    ): IdentifyOutcome {
+        val input = JSONArray()
+        for (index in 0 until media.length()) {
+            media.optJSONObject(index)?.let(input::put)
+        }
+        input.put(JSONObject().put("type", "text").put("text", prompt))
+        val body = JSONObject()
+            .put("model", model)
+            .put("store", false)
+            .put("input", input)
+            .put("tools", JSONArray().put(JSONObject().put("type", "google_search")))
+            .put(
+                "response_format",
+                JSONObject()
+                    .put("type", "text")
+                    .put("mime_type", "application/json")
+                    .put("schema", identifySchema()),
+            )
+        var attempt = 0
+        while (true) {
+            val outcome = postIdentifyOnce(apiKey, body)
+            val retryable = outcome is IdentifyOutcome.RateLimited || outcome is IdentifyOutcome.TransientError
+            if (!retryable || attempt >= MAX_INLINE_RETRIES) return outcome
+            val waitSeconds = when (outcome) {
+                is IdentifyOutcome.RateLimited -> outcome.retryAfterSeconds ?: (2L shl attempt)
+                else -> 2L shl attempt
+            }
+            if (waitSeconds > 25L) return outcome
+            delay(waitSeconds * 1000L + (0..400).random())
+            attempt++
+        }
+    }
+
+    private fun postIdentifyOnce(apiKey: String, body: JSONObject): IdentifyOutcome {
+        val request = Request.Builder()
+            .url("$BASE/interactions")
+            .header("x-goog-api-key", apiKey)
+            .header("Content-Type", "application/json")
+            .header("Api-Revision", API_REVISION)
+            .post(body.toString().toRequestBody(JSON_MEDIA))
+            .build()
+        return try {
+            client.newCall(request).execute().use { response ->
+                val text = response.body.string()
+                if (!response.isSuccessful) {
+                    return when (val outcome = classifyError(response.code, text, response.header("Retry-After"), apiKey)) {
+                        is AnalysisOutcome.AuthOrConfigError -> IdentifyOutcome.AuthOrConfigError(outcome.message)
+                        is AnalysisOutcome.RateLimited -> IdentifyOutcome.RateLimited(outcome.retryAfterSeconds)
+                        AnalysisOutcome.TransientError -> IdentifyOutcome.TransientError
+                        is AnalysisOutcome.PermanentError -> IdentifyOutcome.PermanentError(outcome.message)
+                        is AnalysisOutcome.Success -> IdentifyOutcome.PermanentError("Identification failed")
+                    }
+                }
+                parseIdentifyResponse(extractOutputText(text))
+                    ?: IdentifyOutcome.PermanentError("Couldn't read the identification response")
+            }
+        } catch (e: IOException) {
+            IdentifyOutcome.TransientError
+        } catch (e: Exception) {
+            IdentifyOutcome.PermanentError("Unexpected identification error")
+        }
+    }
+
+    private fun parseIdentifyResponse(raw: String): IdentifyOutcome? {
+        var text = raw.trim()
+        if (text.startsWith("```")) {
+            text = text.removePrefix("```json").removePrefix("```").trim()
+            if (text.endsWith("```")) text = text.dropLast(3).trim()
+        }
+        val start = text.indexOf('{')
+        val end = text.lastIndexOf('}')
+        if (start < 0 || end <= start) return null
+        return try {
+            val obj = JSONObject(text.substring(start, end + 1))
+            if (!obj.optBoolean("found", false)) return IdentifyOutcome.NotFound
+            val title = obj.optString("title").trim()
+            if (title.isEmpty() || title.equals(UNKNOWN, ignoreCase = true)) return IdentifyOutcome.NotFound
+            val alternatives = stringList(obj.optJSONArray("alternative_titles"))
+                .filter { !it.equals(title, ignoreCase = true) && !it.equals(UNKNOWN, ignoreCase = true) }
+                .take(5)
+            IdentifyOutcome.Success(title, alternatives)
+        } catch (e: Exception) {
+            null
         }
     }
 
@@ -498,9 +956,18 @@ class GeminiClient {
         val takeaways = stringList(obj.optJSONArray("key_takeaways"))
         val tags = stringList(obj.optJSONArray("tags")).map { it.trimStart('#') }.filter { it.isNotEmpty() }.distinct()
         var entityName = obj.optString("entity_name").trim().ifEmpty { UNKNOWN }
-        val entities = stringList(obj.optJSONArray("entities")).distinct().toMutableList()
-        if (entities.isEmpty() && entityName != UNKNOWN) entities += entityName
-        if (entityName == UNKNOWN && entities.isNotEmpty()) entityName = entities.first()
+        val rawEntities = stringList(obj.optJSONArray("entities"))
+            .filter { !it.equals(UNKNOWN, ignoreCase = true) }
+            .distinctBy { it.lowercase() }
+        if (entityName.equals(UNKNOWN, ignoreCase = true) && rawEntities.isNotEmpty()) {
+            entityName = rawEntities.first()
+        }
+        val entities = mutableListOf<String>()
+        if (!entityName.equals(UNKNOWN, ignoreCase = true)) entities += entityName
+        for (name in rawEntities) {
+            if (entities.none { it.equals(name, ignoreCase = true) }) entities += name
+            if (entities.size >= 8) break
+        }
         val confidence = obj.optDouble("confidence", 0.0).let { if (it.isNaN()) 0.0 else it.coerceIn(0.0, 1.0) }
         if (title.isEmpty() && description.isEmpty() && takeaways.isEmpty()) return null
         return AiAnalysis(
@@ -587,14 +1054,20 @@ class GeminiClient {
                 "entity_name",
                 JSONObject()
                     .put("type", "string")
-                    .put("description", "The single main named work, product, place or subject (official English name), or \"unknown\"."),
+                    .put("description", "The primary main named work, product, place or subject (official English name), or \"unknown\". Must be the first item in entities."),
             )
             .put(
                 "entities",
                 JSONObject()
                     .put("type", "array")
                     .put("items", JSONObject().put("type", "string"))
-                    .put("description", "Every named work, product, place or person clearly featured in the content, using official English names."),
+                    .put(
+                        "description",
+                        "All genuinely main named works/products the content is actually about, entity_name first, at most 8. " +
+                            "Single-subject content returns only that one; a roundup/comparison featuring several named works returns each featured work. " +
+                            "Never include companies, platforms, programming languages, sponsors, people or tools merely mentioned or shown in passing " +
+                            "(e.g. a video about Rattle lists only Rattle, not Anthropic, Discord, Rust, C, Python, Google or GitHub).",
+                    ),
             )
             .put(
                 "confidence",
@@ -637,6 +1110,7 @@ class GeminiClient {
         private const val MAX_INLINE_IMAGE_BYTES = 8L * 1024 * 1024
         private const val MAX_INLINE_RETRIES = 2
         private const val MAX_UPLOAD_POLLS = 90
+        private const val SOFTWARE_SEARCH_FALLBACK_MODEL = "gemini-3.5-flash-lite"
         private val JSON_MEDIA = "application/json".toMediaTypeOrNull()
     }
 }
