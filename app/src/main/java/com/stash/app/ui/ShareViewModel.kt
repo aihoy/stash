@@ -10,7 +10,6 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.stash.app.StashApplication
 import com.stash.app.data.StashRepository
 import com.stash.app.data.ai.AnalysisScheduler
-import com.stash.app.data.db.CollectionEntity
 import com.stash.app.data.fetch.ContentFetchScheduler
 import com.stash.app.data.settings.AppPreferences
 import com.stash.app.data.share.ShareLinks
@@ -26,6 +25,16 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+data class ShareCollectionRow(
+    val id: String,
+    val name: String,
+    val coverPath: String?,
+    val previewPaths: List<String?>,
+    val saveCount: Int,
+    val pinned: Boolean,
+    val favourite: Boolean,
+)
 
 data class ShareUiState(
     val duplicateTitle: String? = null,
@@ -44,15 +53,29 @@ class ShareViewModel(
     private val appContext: Context,
     private val appPreferences: AppPreferences,
 ) : ViewModel() {
-    val collections: StateFlow<List<CollectionEntity>> =
-        combine(repository.collections, appPreferences.state) { cols, prefs ->
+    val collections: StateFlow<List<ShareCollectionRow>> =
+        combine(repository.collections, repository.saves, appPreferences.state) { cols, saves, prefs ->
             val recentIndex = prefs.recentCollectionIds.withIndex().associate { it.value to it.index }
+            val activeSaves = saves.filter { !it.archived && it.trashedAt == 0L }
             cols.sortedWith(
-                compareByDescending<CollectionEntity> { it.pinned }
+                compareByDescending<com.stash.app.data.db.CollectionEntity> { it.pinned }
                     .thenByDescending { it.favourite }
                     .thenBy { recentIndex[it.id] ?: Int.MAX_VALUE }
                     .thenBy { it.name.lowercase() },
-            )
+            ).map { collection ->
+                val items = activeSaves
+                    .filter { it.collectionId == collection.id }
+                    .sortedByDescending { it.createdAt }
+                ShareCollectionRow(
+                    id = collection.id,
+                    name = collection.name,
+                    coverPath = collection.coverPath,
+                    previewPaths = items.take(3).map { it.thumbnailPath },
+                    saveCount = items.size,
+                    pinned = collection.pinned,
+                    favourite = collection.favourite,
+                )
+            }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private val _state = MutableStateFlow(ShareUiState())

@@ -2,22 +2,17 @@
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,37 +22,35 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Subject
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -66,27 +59,31 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.stash.app.data.db.CollectionEntity
+import com.stash.app.R
 import com.stash.app.data.share.ShareLinks
 import com.stash.app.data.share.SharePayload
+import com.stash.app.ui.ShareCollectionRow
 import com.stash.app.ui.ShareEvent
 import com.stash.app.ui.ShareViewModel
 import com.stash.app.ui.components.StashImage
+import com.stash.app.ui.components.ThumbnailImage
+import com.stash.app.ui.components.sourceLabel
 import com.stash.app.ui.theme.StashMotion
 import com.stash.app.ui.theme.StashRadius
 import com.stash.app.ui.theme.StashSpacing
 import com.stash.app.ui.theme.cardBorder
 import com.stash.app.ui.theme.subtleBorder
 import kotlinx.coroutines.delay
-import kotlin.math.roundToInt
 
 @Composable
 fun ShareSheetScreen(
@@ -101,23 +98,14 @@ fun ShareSheetScreen(
 
     var visible by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf(false) }
-    var picking by rememberSaveable { mutableStateOf(false) }
     var showNewDialog by rememberSaveable { mutableStateOf(false) }
     var newName by rememberSaveable { mutableStateOf("") }
-    var dragOffset by remember { mutableFloatStateOf(0f) }
-    var dragging by remember { mutableStateOf(false) }
-    val animatedDrag by animateFloatAsState(
-        targetValue = if (dragging) dragOffset else 0f,
-        animationSpec = tween(if (dragging) 0 else 180),
-        label = "shareSheetDrag",
-    )
-    val dismissThreshold = with(LocalDensity.current) { 110.dp.toPx() }
 
     LaunchedEffect(Unit) { visible = true }
     LaunchedEffect(payload) { viewModel.checkDuplicate(payload) }
     LaunchedEffect(closing) {
         if (closing) {
-            delay(200)
+            delay(160)
             onClose()
         }
     }
@@ -144,122 +132,153 @@ fun ShareSheetScreen(
             closing = true
         }
     }
-
-    BackHandler(enabled = !closing) {
-        when {
-            showNewDialog -> if (!state.saving) showNewDialog = false
-            picking -> picking = false
-            else -> dismiss()
+    val openNewCollection: () -> Unit = {
+        if (!state.saving) {
+            newName = ""
+            showNewDialog = true
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        AnimatedVisibility(
-            visible = visible,
-            enter = fadeIn(animationSpec = tween(200)),
-            exit = fadeOut(animationSpec = tween(160)),
-            modifier = Modifier.matchParentSize(),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.62f))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClickLabel = "Close",
-                        onClick = dismiss,
-                    ),
-            )
+    BackHandler(enabled = !closing) {
+        if (showNewDialog) {
+            if (!state.saving) showNewDialog = false
+        } else {
+            dismiss()
         }
+    }
 
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+    ) {
         AnimatedVisibility(
             visible = visible,
-            modifier = Modifier.align(Alignment.BottomCenter),
-            enter = slideInVertically(animationSpec = spring(dampingRatio = 0.86f, stiffness = 320f)) { it } + fadeIn(animationSpec = tween(StashMotion.STANDARD, easing = FastOutSlowInEasing)),
-            exit = slideOutVertically(animationSpec = tween(StashMotion.FAST, easing = FastOutSlowInEasing)) { it } + fadeOut(animationSpec = tween(140)),
+            enter = slideInVertically(
+                animationSpec = tween(StashMotion.STANDARD, easing = FastOutSlowInEasing),
+            ) { it / 10 } + fadeIn(animationSpec = tween(StashMotion.FAST)),
+            exit = fadeOut(animationSpec = tween(StashMotion.FAST)),
+            modifier = Modifier.fillMaxSize(),
         ) {
             Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .offset { IntOffset(0, animatedDrag.roundToInt()) },
-                shape = RoundedCornerShape(topStart = StashRadius.sheet, topEnd = StashRadius.sheet),
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                border = MaterialTheme.colorScheme.cardBorder,
+                modifier = Modifier.fillMaxSize(),
+                color = MaterialTheme.colorScheme.background,
+                contentColor = MaterialTheme.colorScheme.onBackground,
             ) {
                 Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(start = StashSpacing.xl, end = StashSpacing.xl, bottom = StashSpacing.xl),
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding(),
                 ) {
-                    Box(
+                    ShareHeader(
+                        enabled = !state.saving,
+                        onNewCollection = openNewCollection,
+                        onClose = dismiss,
+                    )
+
+                    LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .pointerInput(state.saving) {
-                                if (state.saving) return@pointerInput
-                                detectVerticalDragGestures(
-                                    onDragStart = { dragging = true },
-                                    onVerticalDrag = { _, dragAmount ->
-                                        dragOffset = (dragOffset + dragAmount).coerceAtLeast(0f)
-                                    },
-                                    onDragEnd = {
-                                        dragging = false
-                                        if (dragOffset > dismissThreshold) {
-                                            dragOffset = 0f
-                                            dismiss()
-                                        } else {
-                                            dragOffset = 0f
-                                        }
-                                    },
-                                    onDragCancel = {
-                                        dragging = false
-                                        dragOffset = 0f
+                            .weight(1f),
+                        contentPadding = PaddingValues(
+                            start = StashSpacing.lg,
+                            end = StashSpacing.lg,
+                            top = StashSpacing.xs,
+                            bottom = StashSpacing.md,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(StashSpacing.sm),
+                    ) {
+                        if (payload.isEmpty) {
+                            item(key = "empty") {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(StashRadius.card),
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    border = MaterialTheme.colorScheme.cardBorder,
+                                ) {
+                                    Text(
+                                        text = "There's nothing in this share to save.",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(18.dp),
+                                    )
+                                }
+                            }
+                        } else {
+                            item(key = "preview") {
+                                SharePreviewCard(payload)
+                            }
+                            if (state.duplicateTitle != null) {
+                                item(key = "duplicate") {
+                                    DuplicateWarning(
+                                        title = state.duplicateTitle.orEmpty(),
+                                        collection = state.duplicateCollection,
+                                        onOpenExisting = state.duplicateId?.let { id -> { onOpenExisting(id) } },
+                                    )
+                                }
+                            }
+                            if (collections.isEmpty()) {
+                                item(key = "no_collections") {
+                                    Text(
+                                        text = "No collections yet. Tap + to create your first one.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 20.dp),
+                                    )
+                                }
+                            }
+                            items(collections, key = { it.id }) { collection ->
+                                ShareCollectionRowItem(
+                                    collection = collection,
+                                    enabled = !state.saving && !payload.isEmpty,
+                                    onClick = {
+                                        viewModel.save(payload, collection.id, collection.name)
                                     },
                                 )
                             }
-                            .padding(top = 10.dp, bottom = 10.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(width = 36.dp, height = 4.dp)
-                                .clip(RoundedCornerShape(50))
-                                .background(MaterialTheme.colorScheme.outline),
-                        )
+                        }
                     }
-                    AnimatedContent(
-                        targetState = picking,
-                        transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
-                        label = "shareSheetMode",
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { inPicker ->
-                        if (inPicker) {
-                            CollectionPicker(
-                                collections = collections,
-                                saving = state.saving,
-                                onBack = { picking = false },
-                                onNewCollection = {
-                                    newName = ""
-                                    showNewDialog = true
-                                },
-                                onPick = { collection ->
-                                    viewModel.save(payload, collection.id, collection.name)
-                                },
-                            )
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = StashSpacing.lg, vertical = StashSpacing.sm),
+                    ) {
+                        if (payload.isEmpty) {
+                            Button(
+                                onClick = dismiss,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(56.dp),
+                                shape = RoundedCornerShape(StashRadius.pill),
+                            ) {
+                                Text(
+                                    text = "Close",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
                         } else {
-                            SaveChoice(
-                                payload = payload,
-                                duplicateTitle = state.duplicateTitle,
-                                duplicateCollection = state.duplicateCollection,
-                                duplicateId = state.duplicateId,
-                                saving = state.saving,
-                                onSave = { viewModel.save(payload, null, null) },
-                                onAddToCollection = { picking = true },
-                                onOpenExisting = onOpenExisting,
-                                onClose = dismiss,
-                            )
+                            Button(
+                                onClick = { viewModel.save(payload, null, null) },
+                                enabled = !state.saving,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(56.dp),
+                                shape = RoundedCornerShape(StashRadius.pill),
+                                contentPadding = PaddingValues(horizontal = 22.dp),
+                            ) {
+                                Text(
+                                    text = when {
+                                        state.saving -> "Saving…"
+                                        state.duplicateTitle != null -> "Save anyway without collection"
+                                        else -> "Save without collection"
+                                    },
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
                         }
                     }
                 }
@@ -284,129 +303,63 @@ fun ShareSheetScreen(
 }
 
 @Composable
-private fun SaveChoice(
-    payload: SharePayload,
-    duplicateTitle: String?,
-    duplicateCollection: String?,
-    duplicateId: String?,
-    saving: Boolean,
-    onSave: () -> Unit,
-    onAddToCollection: () -> Unit,
-    onOpenExisting: (String) -> Unit,
+private fun ShareHeader(
+    enabled: Boolean,
+    onNewCollection: () -> Unit,
     onClose: () -> Unit,
 ) {
-    val payloadUrl = payload.primaryUrl
-    val subtitle = when {
-        payload.isEmpty -> "Nothing to save"
-        payload.images.isNotEmpty() -> if (payload.images.size == 1) "1 image" else "${payload.images.size} images"
-        payloadUrl != null -> "Link · ${ShareLinks.hostOf(payloadUrl) ?: "web"}"
-        else -> "Text"
-    }
-
-    Column(modifier = Modifier.fillMaxWidth()) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = StashSpacing.lg, vertical = StashSpacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Image(
+            painter = painterResource(R.drawable.ic_launcher_foreground),
+            contentDescription = null,
+            colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onBackground),
+            modifier = Modifier.size(38.dp),
+        )
+        Spacer(Modifier.width(StashSpacing.sm))
         Text(
             text = "Save to Stash",
             style = MaterialTheme.typography.headlineSmall,
-            color = MaterialTheme.colorScheme.onSurface,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onBackground,
+            maxLines = 1,
+            modifier = Modifier.weight(1f),
         )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = subtitle,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(StashSpacing.md))
-
-        if (payload.isEmpty) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(StashRadius.media),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            ) {
-                Text(
-                    text = "There's nothing in this share to save.",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(16.dp),
-                )
-            }
-            Spacer(Modifier.height(StashSpacing.lg))
-            Button(
-                onClick = onClose,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp),
-                shape = RoundedCornerShape(50),
-            ) {
-                Text("Close", fontWeight = FontWeight.SemiBold)
-            }
-        } else {
-            if (payload.images.isNotEmpty()) {
-                ImagePreview(payload)
-            } else {
-                TextPreview(payload, payloadUrl)
-            }
-
-            if (duplicateTitle != null) {
-                Spacer(Modifier.height(StashSpacing.sm))
-                DuplicateWarning(
-                    title = duplicateTitle,
-                    collection = duplicateCollection,
-                    onOpenExisting = duplicateId?.let { id -> { onOpenExisting(id) } },
-                )
-            }
-
-            Spacer(Modifier.height(StashSpacing.lg))
-            Button(
-                onClick = onSave,
-                enabled = !saving,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp),
-                shape = RoundedCornerShape(50),
-                contentPadding = PaddingValues(horizontal = 22.dp),
-            ) {
-                Text(
-                    text = when {
-                        saving -> "Saving…"
-                        duplicateTitle != null -> "Save anyway"
-                        else -> "Save"
-                    },
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-            Spacer(Modifier.height(10.dp))
-            OutlinedButton(
-                onClick = onAddToCollection,
-                enabled = !saving,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp),
-                shape = RoundedCornerShape(50),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                ),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
-                contentPadding = PaddingValues(horizontal = 20.dp),
-            ) {
+        Surface(
+            onClick = onNewCollection,
+            enabled = enabled,
+            modifier = Modifier.size(44.dp),
+            shape = CircleShape,
+            color = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onBackground,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
                 Icon(
-                    imageVector = Icons.Rounded.Folder,
-                    contentDescription = null,
-                    modifier = Modifier.size(19.dp),
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = "New collection",
+                    modifier = Modifier.size(23.dp),
                 )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "Add to collection",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Medium,
-                )
-                Spacer(Modifier.weight(1f))
+            }
+        }
+        Spacer(Modifier.width(StashSpacing.xs))
+        Surface(
+            onClick = onClose,
+            enabled = enabled,
+            modifier = Modifier.size(44.dp),
+            shape = CircleShape,
+            color = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onBackground,
+        ) {
+            Box(contentAlignment = Alignment.Center) {
                 Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Close",
+                    modifier = Modifier.size(23.dp),
                 )
             }
         }
@@ -414,56 +367,130 @@ private fun SaveChoice(
 }
 
 @Composable
-private fun TextPreview(payload: SharePayload, url: String?) {
-    val firstText = payload.texts.firstOrNull().orEmpty()
-    val title = ShareLinks.titleFor(firstText, url)
-    val host = ShareLinks.hostOf(url)
-    val meta = buildList {
-        if (host != null) add(host)
-        if (payload.texts.size > 1) add("+${payload.texts.size - 1} more")
-        if (isEmpty()) add("Plain text")
-    }.joinToString(" · ")
+private fun SharePreviewCard(payload: SharePayload) {
+    val url = payload.primaryUrl
+    val title = sharePreviewTitle(payload, url)
+    val sourceKey = shareSourceKey(payload, url)
+    val sourceName = if (sourceKey == "image") "Photos" else sourceLabel(sourceKey)
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(StashRadius.media),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = MaterialTheme.colorScheme.subtleBorder,
+        shape = RoundedCornerShape(StashRadius.card),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = MaterialTheme.colorScheme.cardBorder,
     ) {
         Row(
             modifier = Modifier.padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .size(42.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
+                    .size(76.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    imageVector = if (url != null) Icons.Rounded.Link else Icons.AutoMirrored.Rounded.Subject,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(21.dp),
-                )
+                if (payload.images.isNotEmpty()) {
+                    StashImage(
+                        model = payload.images.first(),
+                        modifier = Modifier.fillMaxSize(),
+                        iconSize = 26.dp,
+                    )
+                    if (payload.images.size > 1) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(5.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color.Black.copy(alpha = 0.68f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        ) {
+                            Text(
+                                text = "+${payload.images.size - 1}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                            )
+                        }
+                    }
+                } else {
+                    Icon(
+                        imageVector = shareSourceIcon(sourceKey),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(32.dp),
+                    )
+                }
             }
+            Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
+                    maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = meta,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                Spacer(Modifier.height(7.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = shareSourceIcon(sourceKey),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "Saved from $sourceName",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShareCollectionRowItem(
+    collection: ShareCollectionRow,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(StashRadius.media))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ShareCollectionThumbnail(collection)
+        Spacer(Modifier.width(StashSpacing.md))
+        Text(
+            text = collection.name,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onBackground,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(StashSpacing.sm))
+        Surface(
+            modifier = Modifier.size(38.dp),
+            shape = CircleShape,
+            color = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = "Save to ${collection.name}",
+                    modifier = Modifier.size(22.dp),
                 )
             }
         }
@@ -471,60 +498,87 @@ private fun TextPreview(payload: SharePayload, url: String?) {
 }
 
 @Composable
-private fun ImagePreview(payload: SharePayload) {
-    val images = payload.images
-    if (images.size == 1) {
+private fun ShareCollectionThumbnail(collection: ShareCollectionRow) {
+    val shape = RoundedCornerShape(16.dp)
+    val cover = collection.coverPath
+    if (cover != null) {
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(156.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                .size(60.dp)
+                .clip(shape)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), shape),
         ) {
-            StashImage(
-                model = images[0],
+            ThumbnailImage(
+                path = cover,
                 modifier = Modifier.fillMaxSize(),
-                iconSize = 34.dp,
+                iconSize = 24.dp,
             )
         }
         return
     }
-    val shown = images.take(if (images.size > 4) 3 else 4)
-    val extra = images.size - shown.size
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        shown.forEach { uri ->
+    val previews = collection.previewPaths
+    if (previews.isEmpty()) {
+        Box(
+            modifier = Modifier
+                .size(60.dp)
+                .clip(shape)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), shape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Folder,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                modifier = Modifier.size(29.dp),
+            )
+        }
+        return
+    }
+    Box(modifier = Modifier.size(60.dp)) {
+        previews.getOrNull(1)?.let { path ->
             Box(
                 modifier = Modifier
-                    .weight(1f)
-                    .height(88.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                    .align(Alignment.TopStart)
+                    .padding(start = 5.dp, top = 2.dp)
+                    .size(30.dp)
+                    .graphicsLayer {
+                        rotationZ = -8f
+                        alpha = 0.8f
+                    }
+                    .clip(RoundedCornerShape(9.dp))
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh),
             ) {
-                StashImage(
-                    model = uri,
-                    modifier = Modifier.fillMaxSize(),
-                    iconSize = 22.dp,
-                )
+                ThumbnailImage(path = path, modifier = Modifier.fillMaxSize(), iconSize = 16.dp)
             }
         }
-        if (extra > 0) {
+        previews.getOrNull(2)?.let { path ->
             Box(
                 modifier = Modifier
-                    .weight(1f)
-                    .height(88.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                    .align(Alignment.TopEnd)
+                    .padding(end = 5.dp, top = 2.dp)
+                    .size(30.dp)
+                    .graphicsLayer {
+                        rotationZ = 8f
+                        alpha = 0.8f
+                    }
+                    .clip(RoundedCornerShape(9.dp))
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = "+$extra",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                ThumbnailImage(path = path, modifier = Modifier.fillMaxSize(), iconSize = 16.dp)
             }
+        }
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .width(58.dp)
+                .height(43.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(14.dp)),
+        ) {
+            ThumbnailImage(path = previews.firstOrNull(), modifier = Modifier.fillMaxSize(), iconSize = 20.dp)
         }
     }
 }
@@ -537,7 +591,7 @@ private fun DuplicateWarning(
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(StashRadius.media),
+        shape = RoundedCornerShape(StashRadius.card),
         color = MaterialTheme.colorScheme.errorContainer,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.25f)),
     ) {
@@ -592,79 +646,36 @@ private fun DuplicateWarning(
     }
 }
 
-@Composable
-private fun CollectionPicker(
-    collections: List<CollectionEntity>,
-    saving: Boolean,
-    onBack: () -> Unit,
-    onNewCollection: () -> Unit,
-    onPick: (CollectionEntity) -> Unit,
-) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Surface(
-                onClick = onBack,
-                enabled = !saving,
-                modifier = Modifier.size(40.dp),
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "Back",
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            }
-            Spacer(Modifier.width(12.dp))
-            Text(
-                text = "Add to collection",
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                modifier = Modifier.weight(1f),
-            )
-        }
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 360.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            SheetAction(
-                label = "New collection",
-                icon = Icons.Rounded.Add,
-                onClick = onNewCollection,
-                enabled = !saving,
-                tint = MaterialTheme.colorScheme.primary,
-            )
-            if (collections.isEmpty()) {
-                Text(
-                    text = "No collections yet. Create one to file this save.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
-                )
-            } else {
-                collections.forEach { collection ->
-                    SheetAction(
-                        label = collection.name,
-                        icon = Icons.Rounded.Folder,
-                        onClick = { onPick(collection) },
-                        enabled = !saving,
-                    )
-                }
-            }
-        }
+private fun sharePreviewTitle(payload: SharePayload, url: String?): String {
+    if (payload.images.isNotEmpty() && payload.texts.isEmpty()) {
+        return if (payload.images.size == 1) "Shared image" else "${payload.images.size} images"
     }
+    val raw = payload.texts.firstOrNull().orEmpty()
+    val withoutUrl = raw
+        .replace(Regex("""https?://\S+"""), " ")
+        .replace(Regex("""\s+"""), " ")
+        .trim()
+    return when {
+        withoutUrl.isNotEmpty() -> withoutUrl
+        url != null -> url
+        raw.isNotBlank() -> raw.trim()
+        else -> "Shared item"
+    }
+}
+
+private fun shareSourceKey(payload: SharePayload, url: String?): String = when {
+    payload.images.isNotEmpty() -> "image"
+    url != null -> ShareLinks.sourceFor(url)
+    else -> "text"
+}
+
+private fun shareSourceIcon(source: String): ImageVector = when (source.lowercase()) {
+    "instagram" -> Icons.Rounded.CameraAlt
+    "youtube" -> Icons.Rounded.PlayCircle
+    "tiktok" -> Icons.Rounded.MusicNote
+    "image" -> Icons.Rounded.CameraAlt
+    "web" -> Icons.Rounded.Link
+    else -> Icons.AutoMirrored.Rounded.Subject
 }
 
 @Composable

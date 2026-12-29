@@ -14,7 +14,7 @@ Requires Android 8.0 (API 26) or newer. The APK is self-signed, so Android will 
 
 ## Features
 
-- Share sheet support for links, text, and one or many images
+- Full-screen share sheet with a preview card, direct one-tap collection saving, and support for links, text, and one or many images
 - Content fetching for Instagram, TikTok, YouTube, and web pages
 - Gemini-powered analysis with configurable model, fallback model, multiple API keys with rotation, and prompt detail level
 - Official covers and metadata for anime/manga (AniList), films/series (TMDB), games (RAWG), and software/products
