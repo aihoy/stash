@@ -35,6 +35,7 @@ import com.stash.app.data.share.PendingNotices
 import com.stash.app.data.share.ShareLinks
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -772,6 +773,58 @@ class StashRepository(
         else -> content.title?.trim().orEmpty()
     }
 
+    /** Imported saves waiting for a slow background thumbnail fetch. */
+    suspend fun hasPendingThumbnailFetches(): Boolean =
+        saveDao.getAll().any { it.needsThumbnailFetch && it.thumbnailPath == null }
+
+    suspend fun fetchPendingThumbnails(maxCount: Int): ThumbnailBatchResult = withContext(Dispatchers.IO) {
+        val pending = saveDao.getAll()
+            .filter { it.needsThumbnailFetch && it.thumbnailPath == null }
+            .sortedBy { it.createdAt }
+        var processed = 0
+        var retry = false
+        for (save in pending) {
+            if (processed >= maxCount) {
+                return@withContext ThumbnailBatchResult(retryNeeded = false, hasMore = true)
+            }
+            val url = save.sourceUrl?.takeIf { it.isNotBlank() }
+            if (url == null) {
+                saveDao.clearNeedsThumbnailFetch(save.id)
+                processed++
+                continue
+            }
+            when (val outcome = contentFetcher.fetch(url)) {
+                FetchOutcome.NetworkError -> {
+                    retry = true
+                    processed++
+                    break
+                }
+                is FetchOutcome.Unavailable -> {
+                    // Post is gone or private: keep the save with a placeholder card.
+                    saveDao.clearNeedsThumbnailFetch(save.id)
+                }
+                is FetchOutcome.Success -> {
+                    val thumbUrl = outcome.content.thumbnailUrl
+                    val path = if (!thumbUrl.isNullOrBlank()) {
+                        fileDownloader.downloadThumbnail(thumbUrl, outcome.content.thumbnailHeaders)
+                    } else {
+                        null
+                    }
+                    if (path != null) {
+                        val aspect = ImageInfo.aspectRatio(path).takeIf { it > 0f } ?: save.aspectRatio
+                        saveDao.applyFetchedThumbnail(save.id, path, aspect)
+                    } else {
+                        saveDao.clearNeedsThumbnailFetch(save.id)
+                    }
+                }
+            }
+            processed++
+            if (processed < maxCount) delay(THUMBNAIL_DELAY_MS)
+        }
+        val remaining = saveDao.getAll().any { it.needsThumbnailFetch && it.thumbnailPath == null }
+        ThumbnailBatchResult(retryNeeded = retry, hasMore = remaining)
+    }
+
     /** Fills in aspect ratios for saves created before the staggered grid existed. */
     suspend fun backfillAspectRatios() {
         val missing = saveDao.getAll().filter { it.aspectRatio <= 0f && it.thumbnailPath != null }
@@ -933,8 +986,11 @@ class StashRepository(
 
     companion object {
         private const val MAX_STATUS_MESSAGE = 160
+        private const val THUMBNAIL_DELAY_MS = 2500L
     }
 }
+
+data class ThumbnailBatchResult(val retryNeeded: Boolean, val hasMore: Boolean)
 
 data class VideoStorage(val bytes: Long, val videos: Int)
 

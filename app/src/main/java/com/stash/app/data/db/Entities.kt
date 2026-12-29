@@ -97,6 +97,8 @@ data class SaveEntity(
     val titleNeedsAi: Boolean = false,
     /** True once the legacy-title backfill has processed this save. */
     val titlePrepared: Boolean = false,
+    /** True until a queued background fetch has tried to get a thumbnail for an imported save. */
+    val needsThumbnailFetch: Boolean = false,
     /** Archived saves are hidden from Saves and Library until restored. */
     val archived: Boolean = false,
 )

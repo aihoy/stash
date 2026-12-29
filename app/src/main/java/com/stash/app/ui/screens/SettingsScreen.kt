@@ -1,5 +1,7 @@
 package com.stash.app.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -60,6 +62,8 @@ import com.stash.app.data.settings.ThemeSettings
 import com.stash.app.ui.AiSettingsViewModel
 import com.stash.app.ui.components.PillSegmentedControl
 import com.stash.app.ui.theme.color
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 @Suppress("DEPRECATION")
@@ -75,6 +79,17 @@ fun SettingsScreen(
 ) {
     val aiState by aiViewModel.state.collectAsStateWithLifecycle()
     var showDeleteVideosDialog by remember { mutableStateOf(false) }
+    var showExportDialog by remember { mutableStateOf(false) }
+    var exportIncludeVideos by remember { mutableStateOf(true) }
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri != null) aiViewModel.exportBackup(uri, exportIncludeVideos)
+    }
+    val importBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) aiViewModel.importBackup(uri)
+    }
+    val alboLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) aiViewModel.importAlbo(uri)
+    }
     LaunchedEffect(Unit) { aiViewModel.refreshVideoStorage() }
     Column(
         modifier = modifier
@@ -387,7 +402,165 @@ fun SettingsScreen(
                 )
             }
         }
+
+        Spacer(Modifier.height(32.dp))
+        Text(
+            text = "BACKUP & IMPORT",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            letterSpacing = 1.4.sp,
+        )
+        Spacer(Modifier.height(10.dp))
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp),
+            ) {
+                Text(
+                    text = "Backup zip",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Saves, collections, covers, images and optional videos.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(14.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Button(
+                        onClick = { showExportDialog = true },
+                        enabled = !aiState.dataBusy,
+                        shape = RoundedCornerShape(50),
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+                    ) {
+                        Text(
+                            text = "Export backup",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    Surface(
+                        onClick = {
+                            importBackupLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
+                        },
+                        enabled = !aiState.dataBusy,
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                    ) {
+                        Text(
+                            text = "Import backup",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(24.dp))
+                Text(
+                    text = "From Albo",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Choose albo-export.json, or a zip containing albo-export.json and albo-media/files. Covers and thumbnails are kept when included.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(14.dp))
+                Button(
+                    onClick = {
+                        alboLauncher.launch(arrayOf("application/json", "application/zip", "application/octet-stream"))
+                    },
+                    enabled = !aiState.dataBusy,
+                    shape = RoundedCornerShape(50),
+                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+                ) {
+                    Text(
+                        text = if (aiState.dataBusy) "Working…" else "Import from Albo",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                val message = aiState.dataMessage
+                if (message != null) {
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (aiState.dataOk) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
         }
+        }
+    }
+
+    if (showExportDialog) {
+        AlertDialog(
+            onDismissRequest = { showExportDialog = false },
+            shape = RoundedCornerShape(28.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = {
+                Text(
+                    text = "Export backup",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            },
+            text = {
+                Text(
+                    text = "Include downloaded videos in the zip? Videos make the backup much larger.",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showExportDialog = false
+                        exportIncludeVideos = true
+                        exportLauncher.launch(backupFileName())
+                    },
+                    shape = RoundedCornerShape(50),
+                ) {
+                    Text("Include videos", fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(
+                        onClick = {
+                            showExportDialog = false
+                            exportIncludeVideos = false
+                            exportLauncher.launch(backupFileName())
+                        },
+                        shape = RoundedCornerShape(50),
+                    ) {
+                        Text("Without videos")
+                    }
+                    TextButton(
+                        onClick = { showExportDialog = false },
+                        shape = RoundedCornerShape(50),
+                    ) {
+                        Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            },
+        )
     }
 
     if (showDeleteVideosDialog) {
@@ -537,6 +710,9 @@ private fun AccentSwatch(
         )
     }
 }
+
+private fun backupFileName(): String =
+    "stash-backup-${SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())}.zip"
 
 private fun formatBytes(bytes: Long): String {
     val kb = 1024.0

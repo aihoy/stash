@@ -15,6 +15,7 @@ import com.stash.app.data.ai.AnalysisScheduler
 import com.stash.app.data.ai.TitleFixScheduler
 import com.stash.app.data.entities.EntityLookupScheduler
 import com.stash.app.data.fetch.ContentFetchScheduler
+import com.stash.app.data.fetch.ThumbnailFetchScheduler
 import com.stash.app.data.share.PendingNotices
 import com.stash.app.ui.AiSettingsViewModel
 import com.stash.app.ui.MainViewModel
@@ -53,6 +54,9 @@ class MainActivity : ComponentActivity() {
             }
             if (app.repository.hasPendingEntityLookups()) {
                 EntityLookupScheduler.schedule(this@MainActivity)
+            }
+            if (app.repository.hasPendingThumbnailFetches()) {
+                ThumbnailFetchScheduler.schedule(this@MainActivity)
             }
         }
         setContent {

@@ -1,6 +1,7 @@
 package com.stash.app.ui
 
 import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
@@ -13,10 +14,16 @@ import com.stash.app.data.ai.AnalysisScheduler
 import com.stash.app.data.ai.GeminiClient
 import com.stash.app.data.ai.KeyTestResult
 import com.stash.app.data.ai.TitleFixScheduler
+import com.stash.app.data.backup.AlboImportResult
+import com.stash.app.data.backup.AlboImporter
+import com.stash.app.data.backup.BackupImportResult
+import com.stash.app.data.backup.BackupManager
 import com.stash.app.data.db.EntityProvider
 import com.stash.app.data.entities.EntityLookupScheduler
 import com.stash.app.data.entities.RawgClient
 import com.stash.app.data.entities.TmdbClient
+import com.stash.app.data.fetch.ContentFetchScheduler
+import com.stash.app.data.fetch.ThumbnailFetchScheduler
 import com.stash.app.data.settings.AiSettingsStore
 import com.stash.app.data.settings.ProviderKeysStore
 import kotlinx.coroutines.Job
@@ -45,6 +52,9 @@ data class AiSettingsUiState(
     val videoCount: Int = 0,
     val videosLoaded: Boolean = false,
     val deletingVideos: Boolean = false,
+    val dataBusy: Boolean = false,
+    val dataMessage: String? = null,
+    val dataOk: Boolean = false,
 )
 
 class AiSettingsViewModel(
@@ -52,6 +62,8 @@ class AiSettingsViewModel(
     private val providerKeys: ProviderKeysStore,
     private val appContext: Context,
     private val repository: StashRepository,
+    private val backupManager: BackupManager,
+    private val alboImporter: AlboImporter,
 ) : ViewModel() {
     private val client = GeminiClient()
     private val _state = MutableStateFlow(
@@ -221,11 +233,84 @@ class AiSettingsViewModel(
         }
     }
 
+    fun importAlbo(uri: Uri) {
+        if (_state.value.dataBusy) return
+        _state.update { it.copy(dataBusy = true, dataMessage = null, dataOk = false) }
+        viewModelScope.launch {
+            val result = try {
+                appContext.contentResolver.openInputStream(uri)?.use { alboImporter.importAlbo(it) }
+                    ?: AlboImportResult(false, "Couldn't open that file.")
+            } catch (e: Exception) {
+                AlboImportResult(false, "Couldn't read that file.")
+            }
+            if (result.success) {
+                if (result.needingThumbnails > 0) ThumbnailFetchScheduler.schedule(appContext)
+                if (result.needsTitleAi) TitleFixScheduler.schedule(appContext)
+                if (repository.hasPendingAnalysis()) AnalysisScheduler.schedule(appContext)
+            }
+            _state.update {
+                it.copy(dataBusy = false, dataMessage = result.message, dataOk = result.success)
+            }
+        }
+    }
+
+    fun exportBackup(uri: Uri, includeVideos: Boolean) {
+        if (_state.value.dataBusy) return
+        _state.update { it.copy(dataBusy = true, dataMessage = null, dataOk = false) }
+        viewModelScope.launch {
+            val message = try {
+                val result = appContext.contentResolver.openOutputStream(uri)?.use {
+                    backupManager.exportBackup(it, includeVideos)
+                }
+                if (result == null) {
+                    "Couldn't write the backup file."
+                } else {
+                    "Backup saved: ${result.saves} saves, ${result.collections} collections, ${result.videos} videos."
+                }
+            } catch (e: Exception) {
+                "Couldn't write the backup file."
+            }
+            _state.update {
+                it.copy(dataBusy = false, dataMessage = message, dataOk = message.startsWith("Backup saved"))
+            }
+        }
+    }
+
+    fun importBackup(uri: Uri) {
+        if (_state.value.dataBusy) return
+        _state.update { it.copy(dataBusy = true, dataMessage = null, dataOk = false) }
+        viewModelScope.launch {
+            val result = try {
+                appContext.contentResolver.openInputStream(uri)?.use { backupManager.importBackup(it) }
+                    ?: BackupImportResult(false, "Couldn't open that file.")
+            } catch (e: Exception) {
+                BackupImportResult(false, "Couldn't read that file.")
+            }
+            if (result.success) {
+                if (repository.hasPendingContentWork()) ContentFetchScheduler.schedule(appContext)
+                if (repository.hasPendingThumbnailFetches()) ThumbnailFetchScheduler.schedule(appContext)
+                if (repository.hasPendingAnalysis()) AnalysisScheduler.schedule(appContext)
+                if (repository.hasPendingTitleFixes()) TitleFixScheduler.schedule(appContext)
+                if (repository.hasPendingEntityLookups()) EntityLookupScheduler.schedule(appContext)
+            }
+            _state.update {
+                it.copy(dataBusy = false, dataMessage = result.message, dataOk = result.success)
+            }
+        }
+    }
+
     companion object {
         val Factory: ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 val app = this[APPLICATION_KEY] as StashApplication
-                AiSettingsViewModel(app.aiSettings, app.providerKeys, app.applicationContext, app.repository)
+                AiSettingsViewModel(
+                    app.aiSettings,
+                    app.providerKeys,
+                    app.applicationContext,
+                    app.repository,
+                    app.backupManager,
+                    app.alboImporter,
+                )
             }
         }
     }

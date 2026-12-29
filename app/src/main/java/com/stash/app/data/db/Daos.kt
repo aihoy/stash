@@ -11,11 +11,17 @@ interface CollectionDao {
     @Query("SELECT * FROM collections ORDER BY pinned DESC, name COLLATE NOCASE ASC")
     fun observeAll(): Flow<List<CollectionEntity>>
 
+    @Query("SELECT * FROM collections")
+    suspend fun getAll(): List<CollectionEntity>
+
     @Query("SELECT * FROM collections WHERE id = :id")
     suspend fun getById(id: String): CollectionEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(collection: CollectionEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(collections: List<CollectionEntity>)
 
     @Query("UPDATE collections SET name = :name WHERE id = :id")
     suspend fun rename(id: String, name: String)
@@ -153,6 +159,15 @@ interface SaveDao {
 
     @Query("UPDATE saves SET archived = :archived WHERE id = :id")
     suspend fun setArchived(id: String, archived: Boolean)
+
+    @Query(
+        "UPDATE saves SET thumbnailPath = :thumbnailPath, aspectRatio = :aspectRatio, " +
+            "needsThumbnailFetch = 0 WHERE id = :id",
+    )
+    suspend fun applyFetchedThumbnail(id: String, thumbnailPath: String?, aspectRatio: Float)
+
+    @Query("UPDATE saves SET needsThumbnailFetch = 0 WHERE id = :id")
+    suspend fun clearNeedsThumbnailFetch(id: String)
 
     @Query("DELETE FROM saves WHERE id IN (:saveIds)")
     suspend fun deleteByIds(saveIds: List<String>)
