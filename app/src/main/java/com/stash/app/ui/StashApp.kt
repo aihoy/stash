@@ -75,6 +75,8 @@ fun StashApp(
     val collections by viewModel.collections.collectAsStateWithLifecycle()
     val library by viewModel.library.collectAsStateWithLifecycle()
     val entities by viewModel.entities.collectAsStateWithLifecycle()
+    val videoLoading by viewModel.videoLoading.collectAsStateWithLifecycle()
+    val videoErrors by viewModel.videoErrors.collectAsStateWithLifecycle()
 
     val openSave: (SaveEntity) -> Unit = { save ->
         navController.navigate(saveRoute(save.id)) {
@@ -179,6 +181,10 @@ fun StashApp(
                     saves = saves,
                     collections = collections,
                     entities = entities,
+                    videoLoading = saveId in videoLoading,
+                    videoError = videoErrors[saveId],
+                    onEnsureVideo = viewModel::ensureVideo,
+                    onRetryVideo = viewModel::retryVideo,
                     onBack = { navController.popBackStack() },
                     onOpenEntity = { key ->
                         navController.navigate(entityRoute(key)) {

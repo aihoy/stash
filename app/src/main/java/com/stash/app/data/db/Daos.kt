@@ -50,20 +50,28 @@ interface SaveDao {
     @Query("UPDATE saves SET collectionId = :collectionId WHERE id IN (:saveIds)")
     suspend fun moveToCollection(saveIds: List<String>, collectionId: String?)
 
-    @Query("UPDATE saves SET title = :title, note = :note, collectionId = :collectionId WHERE id = :id")
+    @Query(
+        "UPDATE saves SET titleEdited = CASE WHEN title != :title THEN 1 ELSE titleEdited END, " +
+            "title = :title, note = :note, collectionId = :collectionId WHERE id = :id",
+    )
     suspend fun updateDetails(id: String, title: String, note: String, collectionId: String?)
 
     @Query("UPDATE saves SET sourceUrl = :resolvedUrl, title = CASE WHEN title = :oldUrl THEN :resolvedUrl ELSE title END WHERE id = :id")
     suspend fun applyResolvedUrl(id: String, oldUrl: String, resolvedUrl: String)
 
     @Query(
-        "UPDATE saves SET title = :title, author = :author, description = :description, " +
+        "UPDATE saves SET " +
+            "title = CASE WHEN titleEdited = 1 THEN title WHEN :originalTitle != '' THEN :originalTitle ELSE :title END, " +
+            "originalTitle = CASE WHEN :originalTitle != '' THEN :originalTitle ELSE originalTitle END, " +
+            "titlePrepared = 1, " +
+            "author = :author, description = :description, " +
             "contentText = :contentText, thumbnailPath = :thumbnailPath, imagePaths = :imagePaths, " +
             "mediaPaths = :mediaPaths, status = :status, aspectRatio = :aspectRatio WHERE id = :id",
     )
     suspend fun applyFetchResult(
         id: String,
         title: String,
+        originalTitle: String,
         author: String,
         description: String,
         contentText: String,
@@ -74,13 +82,46 @@ interface SaveDao {
         aspectRatio: Float,
     )
 
+    @Query("SELECT * FROM saves WHERE titlePrepared = 0")
+    suspend fun getUnpreparedTitles(): List<SaveEntity>
+
+    @Query(
+        "UPDATE saves SET originalTitle = :originalTitle, title = :title, titleEdited = :titleEdited, " +
+            "titleNeedsAi = :titleNeedsAi, titlePrepared = 1 WHERE id = :id",
+    )
+    suspend fun applyPreparedTitle(
+        id: String,
+        originalTitle: String,
+        title: String,
+        titleEdited: Boolean,
+        titleNeedsAi: Boolean,
+    )
+
+    @Query(
+        "UPDATE saves SET originalTitle = :originalTitle, " +
+            "title = CASE WHEN titleEdited = 1 THEN title ELSE :title END, " +
+            "titleNeedsAi = :titleNeedsAi WHERE id = :id",
+    )
+    suspend fun applyTitleFix(
+        id: String,
+        originalTitle: String,
+        title: String,
+        titleNeedsAi: Boolean,
+    )
+
     @Query("UPDATE saves SET aspectRatio = :aspectRatio WHERE id = :id")
     suspend fun updateAspectRatio(id: String, aspectRatio: Float)
+
+    @Query("UPDATE saves SET mediaPaths = :mediaPaths WHERE id = :id")
+    suspend fun updateMediaPaths(id: String, mediaPaths: String)
+
+    @Query("UPDATE saves SET mediaPaths = '' WHERE mediaPaths != ''")
+    suspend fun clearAllMediaPaths()
 
     @Query(
         "UPDATE saves SET title = :title, type = :type, description = :description, tags = :tags, " +
             "takeaways = :takeaways, entities = :entities, entityName = :entityName, " +
-            "confidence = :confidence, status = :status, statusMessage = '' WHERE id = :id",
+            "confidence = :confidence, status = :status, statusMessage = '', titleNeedsAi = 0 WHERE id = :id",
     )
     suspend fun applyAnalysisResult(
         id: String,

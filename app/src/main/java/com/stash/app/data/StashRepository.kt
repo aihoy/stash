@@ -5,6 +5,8 @@ import android.net.Uri
 import androidx.room.withTransaction
 import com.stash.app.data.ai.AiAnalysis
 import com.stash.app.data.ai.AnalysisScheduler
+import com.stash.app.data.ai.GeminiClient
+import com.stash.app.data.ai.TitleOutcome
 import com.stash.app.data.db.CollectionEntity
 import com.stash.app.data.db.EntityEntity
 import com.stash.app.data.db.EntityKeys
@@ -24,6 +26,7 @@ import com.stash.app.data.entities.providerLabel
 import com.stash.app.data.entities.providerNeedsKey
 import com.stash.app.data.fetch.ContentFetcher
 import com.stash.app.data.fetch.FetchOutcome
+import com.stash.app.data.fetch.FetchedContent
 import com.stash.app.data.fetch.FileDownloader
 import com.stash.app.data.fetch.ImageInfo
 import com.stash.app.data.settings.ProviderKeysStore
@@ -50,6 +53,7 @@ class StashRepository(
     private val contentFetcher = ContentFetcher(appContext)
     private val fileDownloader = FileDownloader(appContext)
     private val entityResolver = EntityResolver(providerKeys)
+    private val titleClient = GeminiClient()
 
     val saves: Flow<List<SaveEntity>> = saveDao.observeAll()
     val collections: Flow<List<CollectionEntity>> = collectionDao.observeAll()
@@ -175,12 +179,14 @@ class StashRepository(
                 id = UUID.randomUUID().toString(),
                 title = title,
                 type = "",
+                originalTitle = if (url == null) title else "",
                 source = ShareLinks.sourceFor(url),
                 thumbnailPath = null,
                 sourceUrl = url,
                 collectionId = collectionId,
                 createdAt = now - index,
                 status = if (url != null) SaveStatus.PENDING_FETCH else SaveStatus.FETCHED,
+                titlePrepared = url == null,
             )
         }
         saveDao.upsertAll(saves)
@@ -216,6 +222,7 @@ class StashRepository(
                             imagePaths = copied.joinToString("\n"),
                             status = SaveStatus.FETCHED,
                             aspectRatio = aspectRatio,
+                            titlePrepared = true,
                         ),
                     ),
                 )
@@ -241,16 +248,25 @@ class StashRepository(
         .sortedBy { it.createdAt }
 
     suspend fun applyAnalysis(save: SaveEntity, analysis: AiAnalysis) {
-        val title = analysis.title
-            .takeIf { it.isNotBlank() && !it.equals("unknown", ignoreCase = true) }
-            ?: save.title
+        val current = saveDao.getByIds(listOf(save.id)).firstOrNull() ?: save
+        val aiTitle = analysis.title.takeIf { it.isNotBlank() && !it.equals("unknown", ignoreCase = true) }
+        val original = current.originalTitle.trim()
+        val title = when {
+            current.titleEdited -> current.title
+            original.isNotEmpty() -> if (analysis.titleIsEnglish && !containsNonLatinLetters(original)) {
+                original
+            } else {
+                aiTitle ?: original
+            }
+            else -> aiTitle ?: current.title
+        }
         val existingTypes = saveDao.getAll().mapNotNull { it.type.takeIf(String::isNotBlank) }
         val type = normalizeTypeTag(analysis.type, existingTypes)
         saveDao.applyAnalysisResult(
             id = save.id,
             title = title,
             type = type,
-            description = analysis.description.ifBlank { save.description },
+            description = analysis.description.ifBlank { current.description },
             tags = analysis.tags.joinToString("\n"),
             takeaways = analysis.keyTakeaways.joinToString("\n"),
             entities = analysis.entities.joinToString("\n"),
@@ -258,9 +274,9 @@ class StashRepository(
             confidence = analysis.confidence,
             status = SaveStatus.ANALYZED,
         )
-        deleteMediaFiles(save)
         ensureEntitiesForSave(
-            save.copy(
+            current.copy(
+                title = title,
                 type = type,
                 entities = analysis.entities.joinToString("\n"),
                 entityName = analysis.entityName,
@@ -453,9 +469,7 @@ class StashRepository(
     }
 
     suspend fun markAnalysisFailed(id: String, message: String) {
-        val save = saveDao.getByIds(listOf(id)).firstOrNull()
         saveDao.updateStatusWithMessage(id, SaveStatus.ANALYSIS_FAILED, message.take(MAX_STATUS_MESSAGE))
-        if (save != null) deleteMediaFiles(save)
     }
 
     suspend fun setWaitingMessageForAllPending(message: String) {
@@ -484,6 +498,101 @@ class StashRepository(
         saveDao.setArchived(id, archived)
     }
 
+    suspend fun needsVideoDownload(saveId: String): Boolean {
+        val save = saveDao.getByIds(listOf(saveId)).firstOrNull() ?: return false
+        return needsVideoDownload(save)
+    }
+
+    /** Instagram/TikTok saves analyzed before videos were kept have no local video yet. */
+    private fun needsVideoDownload(save: SaveEntity): Boolean {
+        if (save.source != "instagram" && save.source != "tiktok") return false
+        if (save.sourceUrl.isNullOrBlank()) return false
+        if (save.imagePaths.isNotBlank()) return false
+        if (save.status != SaveStatus.ANALYZED && save.status != SaveStatus.ANALYSIS_FAILED) return false
+        return save.media.none { File(it).isFile }
+    }
+
+    /** Downloads the video again for an old Instagram/TikTok save, with the real reason on failure. */
+    suspend fun ensureVideoForSave(saveId: String): VideoDownloadResult {
+        val save = saveDao.getByIds(listOf(saveId)).firstOrNull()
+            ?: return VideoDownloadResult.Failed("This save was removed.")
+        if (save.media.any { File(it).isFile }) return VideoDownloadResult.Ready
+        if (!needsVideoDownload(save)) return VideoDownloadResult.NotNeeded
+        synchronized(videoDownloadLock) {
+            if (!videoDownloadsInProgress.add(saveId)) return VideoDownloadResult.NotNeeded
+        }
+        try {
+            val url = save.sourceUrl ?: return VideoDownloadResult.Failed("This save has no source link.")
+            val sourceName = if (save.source == "tiktok") "TikTok" else "Instagram"
+            return withContext(Dispatchers.IO) {
+                when (val outcome = contentFetcher.fetch(url)) {
+                    FetchOutcome.NetworkError -> VideoDownloadResult.Failed(
+                        "Couldn't reach $sourceName. Check your connection.",
+                    )
+                    is FetchOutcome.Unavailable -> VideoDownloadResult.Failed(
+                        cleanVideoError(outcome.reason),
+                    )
+                    is FetchOutcome.Success -> {
+                        val videos = outcome.content.media.filter { it.isVideo }
+                        if (videos.isEmpty()) {
+                            val partialReason = outcome.content.failureReason?.takeIf { it.isNotBlank() }
+                            val hasImages = outcome.content.media.any { !it.isVideo }
+                            return@withContext VideoDownloadResult.Failed(
+                                when {
+                                    partialReason != null -> cleanVideoError(partialReason)
+                                    hasImages -> "This post contains images, not a video."
+                                    else -> "$sourceName returned no video for this post."
+                                },
+                            )
+                        }
+                        val paths = mutableListOf<String>()
+                        for (ref in videos) {
+                            val path = ref.localFile?.takeIf { File(it).isFile }
+                                ?: fileDownloader.downloadMedia(ref, "media")
+                            if (path != null) paths += path
+                        }
+                        if (paths.isEmpty()) {
+                            return@withContext VideoDownloadResult.Failed(
+                                "$sourceName returned a video, but the file couldn't be downloaded.",
+                            )
+                        }
+                        val stillExists = saveDao.getByIds(listOf(saveId)).firstOrNull() != null
+                        if (!stillExists) {
+                            paths.forEach { deleteOwnedFile(it, "media") }
+                            return@withContext VideoDownloadResult.Failed("This save was removed.")
+                        }
+                        saveDao.updateMediaPaths(saveId, paths.joinToString("\n"))
+                        VideoDownloadResult.Ready
+                    }
+                }
+            }
+        } finally {
+            synchronized(videoDownloadLock) { videoDownloadsInProgress.remove(saveId) }
+        }
+    }
+
+    private fun cleanVideoError(reason: String): String = reason
+        .replace(Regex("""\s+"""), " ")
+        .trim()
+        .take(320)
+        .ifBlank { "The video couldn't be fetched." }
+
+    suspend fun videoStorage(): VideoStorage = withContext(Dispatchers.IO) {
+        val files = File(appContext.filesDir, "media").listFiles()?.filter { it.isFile }.orEmpty()
+        VideoStorage(bytes = files.sumOf { it.length() }, videos = files.size)
+    }
+
+    /** Frees all downloaded videos. Old saves download again when opened or reanalyzed. */
+    suspend fun deleteAllVideos() {
+        withContext(Dispatchers.IO) {
+            File(appContext.filesDir, "media").listFiles()?.forEach { it.delete() }
+        }
+        saveDao.clearAllMediaPaths()
+    }
+
+    private val videoDownloadLock = Any()
+    private val videoDownloadsInProgress = mutableSetOf<String>()
+
     suspend fun existingTypeTags(): List<String> = saveDao.getAll()
         .mapNotNull { it.type.takeIf(String::isNotBlank) }
         .distinct()
@@ -505,8 +614,162 @@ class StashRepository(
         }
     }
 
-    private suspend fun deleteMediaFiles(save: SaveEntity) {
-        save.media.forEach { deleteOwnedFile(it, "media") }
+    /**
+     * One-time backfill for saves created before original titles were stored. Restores the source
+     * title/caption exactly, keeps user-edited titles, and flags titles that need AI translation
+     * or a specific title.
+     */
+    suspend fun backfillTitles() {
+        val unprepared = saveDao.getUnpreparedTitles()
+        for (save in unprepared) {
+            // Link saves still waiting for their first fetch get their original title from the fetch.
+            if (save.sourceUrl != null && (save.status.isEmpty() || save.status == SaveStatus.PENDING_FETCH)) continue
+            val derived = deriveOriginalFromStored(save)
+            val looksEdited = save.entityName.isNotBlank() &&
+                !save.entityName.equals("unknown", ignoreCase = true) &&
+                !save.title.trim().equals(save.entityName.trim(), ignoreCase = true)
+            when {
+                looksEdited -> {
+                    saveDao.applyPreparedTitle(
+                        id = save.id,
+                        originalTitle = derived ?: save.originalTitle,
+                        title = save.title,
+                        titleEdited = true,
+                        titleNeedsAi = false,
+                    )
+                }
+                save.source == "image" -> {
+                    saveDao.applyPreparedTitle(save.id, "", save.title, false, false)
+                }
+                save.source == "instagram" || save.source == "tiktok" -> {
+                    val original = derived.orEmpty()
+                    if (original.isNotBlank()) {
+                        val needsAi = containsNonLatinLetters(original)
+                        saveDao.applyPreparedTitle(save.id, original, original, false, needsAi)
+                    } else {
+                        // No usable caption line: the AI will make a specific title.
+                        saveDao.applyPreparedTitle(save.id, "", save.title, false, true)
+                    }
+                }
+                save.source == "web" || save.source == "youtube" -> {
+                    val original = derived.orEmpty()
+                    if (original.isNotBlank()) {
+                        val needsAi = containsNonLatinLetters(original)
+                        saveDao.applyPreparedTitle(save.id, original, original, false, needsAi)
+                    } else {
+                        // Fetch the page/video title again in the title worker.
+                        saveDao.applyPreparedTitle(save.id, "", save.title, false, true)
+                    }
+                }
+                else -> {
+                    val original = derived?.takeIf { it.isNotBlank() } ?: save.title
+                    val needsAi = containsNonLatinLetters(original)
+                    saveDao.applyPreparedTitle(save.id, original, original, false, needsAi)
+                }
+            }
+        }
+    }
+
+    suspend fun getPendingTitleFixes(): List<SaveEntity> =
+        saveDao.getAll().filter { isPendingTitleFix(it) }
+
+    suspend fun hasPendingTitleFixes(): Boolean = saveDao.getAll().any { isPendingTitleFix(it) }
+
+    private fun isPendingTitleFix(save: SaveEntity): Boolean {
+        if (!save.titlePrepared || save.titleEdited) return false
+        if (save.titleNeedsAi) return true
+        return save.originalTitle.isBlank() &&
+            (save.source == "web" || save.source == "youtube") &&
+            !save.sourceUrl.isNullOrBlank()
+    }
+
+    /** Translates or creates the title for one save without re-analyzing its other fields. */
+    suspend fun fixPendingTitle(save: SaveEntity, apiKey: String, model: String): TitleOutcome {
+        var original = save.originalTitle.trim()
+        var captionContext: String? = null
+
+        val needsFetch = original.isBlank() && !save.sourceUrl.isNullOrBlank() &&
+            (
+                save.source == "web" || save.source == "youtube" ||
+                    ((save.source == "instagram" || save.source == "tiktok") && save.contentText.isBlank())
+                )
+        if (needsFetch) {
+            val url = save.sourceUrl.orEmpty()
+            when (val fetched = contentFetcher.fetch(url)) {
+                FetchOutcome.NetworkError -> return TitleOutcome.TransientError
+                is FetchOutcome.Unavailable -> {
+                    if (save.source == "web" || save.source == "youtube") {
+                        val fallback = save.title.trim().ifBlank { url }
+                        saveDao.applyTitleFix(save.id, fallback, fallback, false)
+                        return TitleOutcome.Success(fallback, true)
+                    }
+                }
+                is FetchOutcome.Success -> {
+                    val derived = originalTitleFromContent(save.source, fetched.content)
+                    if (derived.isNotBlank()) {
+                        original = derived
+                        if (!containsNonLatinLetters(original)) {
+                            saveDao.applyTitleFix(save.id, original, original, false)
+                            return TitleOutcome.Success(original, true)
+                        }
+                    } else if (save.source == "instagram" || save.source == "tiktok") {
+                        captionContext = listOfNotNull(
+                            fetched.content.description?.takeIf { it.isNotBlank() },
+                            fetched.content.contentText?.takeIf { it.isNotBlank() },
+                        ).joinToString("\n")
+                    }
+                }
+            }
+        }
+
+        val context = buildTitleContext(save, captionContext)
+        return when (val outcome = titleClient.resolveTitle(apiKey, model, save.source, original, context)) {
+            is TitleOutcome.Success -> {
+                val display = when {
+                    original.isNotBlank() && outcome.originalIsEnglish && !containsNonLatinLetters(original) -> original
+                    outcome.title.isNotBlank() -> outcome.title
+                    original.isNotBlank() -> original
+                    else -> save.title
+                }
+                saveDao.applyTitleFix(save.id, original, display, false)
+                TitleOutcome.Success(display, outcome.originalIsEnglish)
+            }
+            else -> outcome
+        }
+    }
+
+    /** AI couldn't produce a title: keep the original (or current) title and stop retrying. */
+    suspend fun applyTitleFallback(save: SaveEntity) {
+        val original = save.originalTitle.trim()
+        val title = original.ifBlank { save.title }
+        saveDao.applyTitleFix(save.id, original, title, false)
+    }
+
+    private fun buildTitleContext(save: SaveEntity, overrideCaption: String? = null): String = buildList {
+        save.author.takeIf { it.isNotBlank() }?.let { add("Author: $it") }
+        if (!overrideCaption.isNullOrBlank()) {
+            add(overrideCaption)
+        } else {
+            save.description.takeIf { it.isNotBlank() && it != save.title }?.let { add(it) }
+            save.contentText.takeIf { it.isNotBlank() && it != save.title && it != save.description }?.let { add(it) }
+            save.title.takeIf { it.isNotBlank() }?.let { add(it) }
+        }
+    }.joinToString("\n")
+
+    private fun deriveOriginalFromStored(save: SaveEntity): String? = when (save.source) {
+        "instagram", "tiktok" -> captionFirstLineTitle(captionFromContentText(save.contentText))
+        "youtube", "web" -> firstNonBlankLine(save.contentText)
+        "text", "note" -> save.title.trim().takeIf { it.isNotEmpty() }
+        else -> null
+    }
+
+    private fun originalTitleFromContent(source: String, content: FetchedContent): String = when (source) {
+        "instagram", "tiktok" -> {
+            val caption = content.description?.takeIf { it.isNotBlank() }
+                ?: content.title.orEmpty()
+            captionFirstLineTitle(caption)
+        }
+        else -> content.title?.trim().orEmpty()
     }
 
     /** Fills in aspect ratios for saves created before the staggered grid existed. */
@@ -551,6 +814,7 @@ class StashRepository(
                     saveDao.applyFetchResult(
                         id = save.id,
                         title = save.title,
+                        originalTitle = save.originalTitle,
                         author = save.author,
                         description = save.description,
                         contentText = save.contentText,
@@ -589,9 +853,12 @@ class StashRepository(
                     val aspectRatio = ImageInfo.aspectRatio(thumbnailPath).takeIf { it > 0f }
                         ?: imagePaths.firstOrNull()?.let { ImageInfo.aspectRatio(it) }?.takeIf { it > 0f }
                         ?: save.aspectRatio
+                    val fetchedOriginal = originalTitleFromContent(save.source, content)
+                    val originalTitle = fetchedOriginal.ifBlank { save.originalTitle }
                     saveDao.applyFetchResult(
                         id = save.id,
-                        title = content.title?.takeIf { it.isNotBlank() } ?: save.title,
+                        title = fetchedOriginal.ifBlank { save.title },
+                        originalTitle = originalTitle,
                         author = content.author.orEmpty(),
                         description = content.description.orEmpty(),
                         contentText = content.contentText.orEmpty().take(20_000),
@@ -668,3 +935,54 @@ class StashRepository(
         private const val MAX_STATUS_MESSAGE = 160
     }
 }
+
+data class VideoStorage(val bytes: Long, val videos: Int)
+
+sealed interface VideoDownloadResult {
+    data object Ready : VideoDownloadResult
+    data object NotNeeded : VideoDownloadResult
+    data class Failed(val reason: String) : VideoDownloadResult
+}
+
+/** Removes the trailing "Author: @name" line that contentText adds after the caption. */
+internal fun captionFromContentText(contentText: String): String {
+    val lines = contentText.lines().toMutableList()
+    while (lines.isNotEmpty()) {
+        val last = lines.last().trim()
+        if (last.isEmpty()) {
+            lines.removeAt(lines.size - 1)
+            continue
+        }
+        if (last.startsWith("Author: @") || last.startsWith("Author:")) {
+            lines.removeAt(lines.size - 1)
+            continue
+        }
+        break
+    }
+    return lines.joinToString("\n").trim()
+}
+
+/** First caption line with hashtags removed; blank when nothing useful is left. */
+internal fun captionFirstLineTitle(caption: String?): String {
+    if (caption.isNullOrBlank()) return ""
+    val firstLine = caption.lineSequence()
+        .map { it.trim() }
+        .firstOrNull { it.isNotEmpty() }
+        ?: return ""
+    val noHashtags = firstLine
+        .replace(Regex("""(^|\s)#[^\s#]+"""), " ")
+        .replace(Regex("""\s+"""), " ")
+        .trim()
+    val withoutMentions = noHashtags
+        .replace(Regex("""(^|\s)@[A-Za-z0-9._]+"""), " ")
+        .replace(Regex("""\s+"""), " ")
+        .trim()
+    val useful = withoutMentions.any { it.isLetterOrDigit() }
+    return if (useful) noHashtags else ""
+}
+
+internal fun firstNonBlankLine(text: String?): String? =
+    text?.lineSequence()?.map { it.trim() }?.firstOrNull { it.isNotEmpty() }
+
+internal fun containsNonLatinLetters(text: String): Boolean =
+    text.any { it.isLetter() && it.code > 0x024F }

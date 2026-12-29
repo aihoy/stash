@@ -12,6 +12,7 @@ import com.stash.app.data.StashRepository
 import com.stash.app.data.ai.AnalysisScheduler
 import com.stash.app.data.ai.GeminiClient
 import com.stash.app.data.ai.KeyTestResult
+import com.stash.app.data.ai.TitleFixScheduler
 import com.stash.app.data.db.EntityProvider
 import com.stash.app.data.entities.EntityLookupScheduler
 import com.stash.app.data.entities.RawgClient
@@ -40,6 +41,10 @@ data class AiSettingsUiState(
     val rawgTesting: Boolean = false,
     val rawgMessage: String? = null,
     val rawgOk: Boolean = false,
+    val videoBytes: Long = 0L,
+    val videoCount: Int = 0,
+    val videosLoaded: Boolean = false,
+    val deletingVideos: Boolean = false,
 )
 
 class AiSettingsViewModel(
@@ -86,6 +91,7 @@ class AiSettingsViewModel(
     private suspend fun retryAndSchedule() {
         repository.retryFailedAnalyses()
         AnalysisScheduler.schedule(appContext)
+        if (repository.hasPendingTitleFixes()) TitleFixScheduler.schedule(appContext)
     }
 
     fun testKey() {
@@ -179,6 +185,40 @@ class AiSettingsViewModel(
     private suspend fun retryEntitiesFor(provider: String) {
         repository.resetEntitiesForProvider(provider)
         EntityLookupScheduler.schedule(appContext)
+    }
+
+    fun refreshVideoStorage() {
+        viewModelScope.launch {
+            val storage = repository.videoStorage()
+            _state.update {
+                it.copy(
+                    videoBytes = storage.bytes,
+                    videoCount = storage.videos,
+                    videosLoaded = true,
+                )
+            }
+        }
+    }
+
+    fun deleteAllVideos() {
+        if (_state.value.deletingVideos) return
+        _state.update { it.copy(deletingVideos = true) }
+        viewModelScope.launch {
+            try {
+                repository.deleteAllVideos()
+                val storage = repository.videoStorage()
+                _state.update {
+                    it.copy(
+                        videoBytes = storage.bytes,
+                        videoCount = storage.videos,
+                        videosLoaded = true,
+                        deletingVideos = false,
+                    )
+                }
+            } catch (e: Exception) {
+                _state.update { it.copy(deletingVideos = false) }
+            }
+        }
     }
 
     companion object {

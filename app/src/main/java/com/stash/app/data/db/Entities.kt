@@ -76,7 +76,7 @@ data class SaveEntity(
     val author: String = "",
     val description: String = "",
     val contentText: String = "",
-    /** Newline-separated temporary media files (video/images) waiting for AI analysis. */
+    /** Newline-separated local video files kept for playback (Instagram and TikTok). */
     val mediaPaths: String = "",
     val status: String = "",
     /** Short reason shown on the card while waiting or after an analysis failure. */
@@ -89,6 +89,14 @@ data class SaveEntity(
     val entities: String = "",
     val entityName: String = "",
     val confidence: Double = 0.0,
+    /** The source's title/caption line exactly as fetched, before any translation. */
+    val originalTitle: String = "",
+    /** True when the user edited the title; AI and repair jobs never change it. */
+    val titleEdited: Boolean = false,
+    /** True when the title still needs an AI translation or a specific title. */
+    val titleNeedsAi: Boolean = false,
+    /** True once the legacy-title backfill has processed this save. */
+    val titlePrepared: Boolean = false,
     /** Archived saves are hidden from Saves and Library until restored. */
     val archived: Boolean = false,
 )
@@ -147,6 +155,6 @@ val SaveEntity.images: List<String>
         else -> emptyList()
     }
 
-/** Temporary fetched media waiting for AI analysis; deleted after analysis. */
+/** Local downloaded videos kept for playback; Instagram and TikTok only. */
 val SaveEntity.media: List<String>
     get() = if (mediaPaths.isBlank()) emptyList() else mediaPaths.split('\n').filter { it.isNotBlank() }

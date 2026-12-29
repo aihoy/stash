@@ -23,6 +23,8 @@ data class FetchedContent(
     val media: List<MediaRef> = emptyList(),
     /** False means only partial metadata was found; the save is marked "Needs more info". */
     val complete: Boolean = true,
+    /** Why full content couldn't be fetched, used when a video download fails. */
+    val failureReason: String? = null,
 )
 
 sealed interface FetchOutcome {

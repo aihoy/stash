@@ -1,7 +1,12 @@
 package com.stash.app.ui.screens
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import android.net.Uri
+import android.view.LayoutInflater
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -49,7 +54,9 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -59,6 +66,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,6 +76,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -78,12 +88,28 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
+import com.stash.app.R
 import com.stash.app.data.db.CollectionEntity
 import com.stash.app.data.db.EntityEntity
 import com.stash.app.data.db.EntityKeys
 import com.stash.app.data.db.SaveEntity
 import com.stash.app.data.db.foundEntityNames
 import com.stash.app.data.db.images
+import com.stash.app.data.db.media
 import com.stash.app.ui.components.EntityCard
 import com.stash.app.ui.components.StashImage
 import com.stash.app.ui.components.categoryIcon
@@ -106,10 +132,15 @@ fun SaveDetailScreen(
     onDelete: (String) -> Unit,
     onUpdateSave: (String, String, String, String?) -> Unit,
     onMoveSave: (String, String?) -> Unit,
+    videoLoading: Boolean = false,
+    videoError: String? = null,
+    onEnsureVideo: (String) -> Unit = {},
+    onRetryVideo: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val save = saves.firstOrNull { it.id == saveId }
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val background = MaterialTheme.colorScheme.background
     val heroHeight = (LocalConfiguration.current.screenHeightDp * 0.5f).dp
 
@@ -119,6 +150,66 @@ fun SaveDetailScreen(
     var showEdit by remember { mutableStateOf(false) }
     var showMove by remember { mutableStateOf(false) }
     var showDelete by remember { mutableStateOf(false) }
+    var fullscreen by rememberSaveable(saveId) { mutableStateOf(false) }
+    var playerFailed by remember(saveId) { mutableStateOf(false) }
+
+    val videoPath = save?.media?.firstOrNull { File(it).isFile }
+    val exoPlayer = remember(saveId, videoPath) {
+        if (videoPath == null) {
+            null
+        } else {
+            ExoPlayer.Builder(context).build().apply {
+                repeatMode = Player.REPEAT_MODE_ONE
+                volume = 0f
+                setMediaItem(MediaItem.fromUri(Uri.fromFile(File(videoPath))))
+                prepare()
+                playWhenReady = true
+            }
+        }
+    }
+
+    LaunchedEffect(videoPath) {
+        playerFailed = false
+        fullscreen = false
+    }
+    LaunchedEffect(saveId) {
+        if (save != null) onEnsureVideo(saveId)
+    }
+    DisposableEffect(exoPlayer) {
+        onDispose { exoPlayer?.release() }
+    }
+    DisposableEffect(exoPlayer) {
+        val listener = object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) {
+                playerFailed = true
+            }
+        }
+        exoPlayer?.addListener(listener)
+        onDispose { exoPlayer?.removeListener(listener) }
+    }
+    LifecycleStartEffect(exoPlayer) {
+        exoPlayer?.play()
+        onStopOrDispose { exoPlayer?.pause() }
+    }
+    LaunchedEffect(exoPlayer, fullscreen) {
+        exoPlayer?.volume = if (fullscreen) 1f else 0f
+    }
+    BackHandler(enabled = fullscreen) { fullscreen = false }
+
+    val activity = remember(context) { context.findActivity() }
+    DisposableEffect(fullscreen) {
+        val controller = activity?.let { WindowCompat.getInsetsController(it.window, it.window.decorView) }
+        if (fullscreen) {
+            controller?.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller?.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller?.show(WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose {
+            if (fullscreen) controller?.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
 
     Box(
         modifier = modifier
@@ -157,9 +248,35 @@ fun SaveDetailScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(heroHeight),
+                    .height(heroHeight)
+                    .clipToBounds(),
             ) {
-                if (images.isNotEmpty()) {
+                val showVideo = videoPath != null && !playerFailed
+                if (showVideo && exoPlayer != null) {
+                    if (!fullscreen) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clipToBounds(),
+                        ) {
+                            InlineVideo(
+                                player = exoPlayer,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .clickable { fullscreen = true },
+                            )
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black),
+                        )
+                    }
+                } else if (images.isNotEmpty()) {
                     HorizontalPager(
                         state = pagerState,
                         modifier = Modifier.fillMaxSize(),
@@ -182,7 +299,13 @@ fun SaveDetailScreen(
                         model = File(save.thumbnailPath),
                         modifier = Modifier
                             .fillMaxSize()
-                            .clickable { onOpenViewer(save, 0) },
+                            .clickable {
+                                if (save.source == "youtube") {
+                                    save.sourceUrl?.let { openExternalUrl(context, it) }
+                                } else {
+                                    onOpenViewer(save, 0)
+                                }
+                            },
                         contentScale = ContentScale.Crop,
                         iconSize = 40.dp,
                     )
@@ -231,6 +354,35 @@ fun SaveDetailScreen(
                     }
                 }
 
+                if (
+                    videoLoading && videoPath == null &&
+                    (save.source == "instagram" || save.source == "tiktok")
+                ) {
+                    Surface(
+                        modifier = Modifier.align(Alignment.Center),
+                        shape = RoundedCornerShape(50),
+                        color = Color(0xCC121214),
+                        contentColor = Color.White,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                                color = Color.White,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Loading video…",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
+
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
@@ -276,6 +428,14 @@ fun SaveDetailScreen(
             ) {
                 Spacer(Modifier.height(10.dp))
                 SourceButton(save = save)
+
+                if (videoError != null && videoPath == null && !videoLoading) {
+                    Spacer(Modifier.height(12.dp))
+                    VideoErrorPanel(
+                        reason = videoError.orEmpty(),
+                        onRetry = { onRetryVideo(save.id) },
+                    )
+                }
 
                 Spacer(Modifier.height(14.dp))
                 val collection = collections.firstOrNull { it.id == save.collectionId }
@@ -427,6 +587,29 @@ fun SaveDetailScreen(
                 onClick = { showMenu = true },
             )
         }
+
+        if (fullscreen && exoPlayer != null && !playerFailed) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+                    .zIndex(2f),
+            ) {
+                FullscreenVideo(
+                    player = exoPlayer,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                TopBarButton(
+                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                    description = "Exit full screen",
+                    onClick = { fullscreen = false },
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = 14.dp, top = 18.dp)
+                        .zIndex(3f),
+                )
+            }
+        }
     }
 
     if (save != null) {
@@ -494,6 +677,120 @@ fun SaveDetailScreen(
             )
         }
     }
+}
+
+@androidx.annotation.OptIn(UnstableApi::class)
+@Composable
+private fun InlineVideo(
+    player: ExoPlayer,
+    modifier: Modifier = Modifier,
+) {
+    AndroidView(
+        modifier = modifier,
+        factory = { ctx ->
+            (LayoutInflater.from(ctx).inflate(R.layout.view_player, null) as PlayerView).apply {
+                useController = false
+                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                keepScreenOn = false
+                setPlayer(player)
+            }
+        },
+        update = { view ->
+            if (view.player !== player) view.player = player
+        },
+        onRelease = { view -> view.player = null },
+    )
+}
+
+@androidx.annotation.OptIn(UnstableApi::class)
+@Composable
+private fun FullscreenVideo(
+    player: ExoPlayer,
+    modifier: Modifier = Modifier,
+) {
+    AndroidView(
+        modifier = modifier,
+        factory = { ctx ->
+            (LayoutInflater.from(ctx).inflate(R.layout.view_player, null) as PlayerView).apply {
+                useController = true
+                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+                setShutterBackgroundColor(android.graphics.Color.BLACK)
+                keepScreenOn = true
+                setPlayer(player)
+                post { showController() }
+            }
+        },
+        update = { view ->
+            if (view.player !== player) view.player = player
+        },
+        onRelease = { view -> view.player = null },
+    )
+}
+
+@Composable
+private fun VideoErrorPanel(
+    reason: String,
+    onRetry: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 14.dp, end = 10.dp, top = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.WarningAmber,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(22.dp),
+            )
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Video couldn't load",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = reason,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 5,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Surface(
+                onClick = onRetry,
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                contentColor = MaterialTheme.colorScheme.primary,
+            ) {
+                Text(
+                    text = "Retry",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                )
+            }
+        }
+    }
+}
+
+private fun Context.findActivity(): Activity? {
+    var current: Context = this
+    while (current is ContextWrapper) {
+        if (current is Activity) return current
+        current = current.baseContext
+    }
+    return null
 }
 
 @Composable

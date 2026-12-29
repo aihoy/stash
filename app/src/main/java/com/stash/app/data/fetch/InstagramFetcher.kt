@@ -22,7 +22,7 @@ class InstagramFetcher(
     private sealed interface Outcome {
         data class Ok(val content: FetchedContent) : Outcome
         data object NetworkError : Outcome
-        data object NoData : Outcome
+        data class NoData(val reason: String) : Outcome
     }
 
     private data class HttpResult(val code: Int, val finalUrl: String, val body: String)
@@ -36,6 +36,7 @@ class InstagramFetcher(
 
         var networkError = false
         var partial: FetchedContent? = null
+        val reasons = mutableListOf<String>()
 
         when (val embed = withContext(Dispatchers.IO) { fetchEmbed(shortcode) }) {
             is Outcome.Ok -> {
@@ -43,7 +44,7 @@ class InstagramFetcher(
                 partial = combinePartial(partial, embed.content)
             }
             Outcome.NetworkError -> networkError = true
-            Outcome.NoData -> Unit
+            is Outcome.NoData -> reasons += embed.reason
         }
 
         when (val web = withContext(Dispatchers.IO) { fetchWebData(shortcode) }) {
@@ -54,7 +55,7 @@ class InstagramFetcher(
                 partial = combinePartial(partial, web.content)
             }
             Outcome.NetworkError -> networkError = true
-            Outcome.NoData -> Unit
+            is Outcome.NoData -> reasons += web.reason
         }
 
         when (val yt = ytDlp.fetch(postUrl)) {
@@ -64,12 +65,24 @@ class InstagramFetcher(
                 }
                 partial = combinePartial(partial, yt.content)
             }
-            FetchOutcome.NetworkError -> networkError = true
-            is FetchOutcome.Unavailable -> Unit
+            FetchOutcome.NetworkError -> {
+                networkError = true
+                reasons += "yt-dlp: network error"
+            }
+            is FetchOutcome.Unavailable -> reasons += yt.reason
         }
 
-        partial?.let { return FetchOutcome.Success(it.copy(complete = false)) }
-        return if (networkError) {
+        partial?.let {
+            return FetchOutcome.Success(
+                it.copy(
+                    complete = false,
+                    failureReason = reasons.distinct().joinToString(" · ").ifBlank { it.failureReason },
+                ),
+            )
+        }
+        return if (reasons.isNotEmpty()) {
+            FetchOutcome.Unavailable(reasons.distinct().joinToString(" · "))
+        } else if (networkError) {
             FetchOutcome.NetworkError
         } else {
             FetchOutcome.Unavailable("Instagram content not available")
@@ -96,13 +109,14 @@ class InstagramFetcher(
                 ),
             )
             if (result.code >= 500) return Outcome.NetworkError
-            if (result.code != 200) return Outcome.NoData
-            val media = extractEmbedMedia(result.body) ?: return Outcome.NoData
+            if (result.code != 200) return Outcome.NoData("embed: HTTP ${result.code}")
+            val media = extractEmbedMedia(result.body)
+                ?: return Outcome.NoData("embed: no public media")
             Outcome.Ok(parseEmbedMedia(media))
         } catch (e: IOException) {
             Outcome.NetworkError
         } catch (e: Exception) {
-            Outcome.NoData
+            Outcome.NoData("embed: failed")
         }
     }
 
@@ -203,16 +217,16 @@ class InstagramFetcher(
                 ),
             )
             if (result.code >= 500) return Outcome.NetworkError
-            if (result.code != 200) return Outcome.NoData
+            if (result.code != 200) return Outcome.NoData("logged-out page: HTTP ${result.code}")
             val info = findProductInfo(result.body)
             val fromData = info?.let { parseWebProduct(it) }
             if (fromData != null) return Outcome.Ok(fromData)
             val meta = parseWebMeta(result.body, result.finalUrl)
-            if (meta != null) Outcome.Ok(meta) else Outcome.NoData
+            if (meta != null) Outcome.Ok(meta) else Outcome.NoData("logged-out page: no public media")
         } catch (e: IOException) {
             Outcome.NetworkError
         } catch (e: Exception) {
-            Outcome.NoData
+            Outcome.NoData("logged-out page: failed")
         }
     }
 

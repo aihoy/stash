@@ -40,8 +40,14 @@ class Analyzer(private val client: GeminiClient = GeminiClient()) {
             appendLine("Source: ${save.source}")
             save.sourceUrl?.takeIf { it.isNotBlank() }?.let { appendLine("URL: $it") }
             save.author.takeIf { it.isNotBlank() }?.let { appendLine("Author: $it") }
+            val original = save.originalTitle.trim()
             if (save.source != "image") {
-                save.title.takeIf { it.isNotBlank() }?.let { appendLine("Title or caption: $it") }
+                when {
+                    original.isNotBlank() -> appendLine("Original title: $original")
+                    save.source == "instagram" || save.source == "tiktok" ->
+                        appendLine("Original title: (none - the caption's first line has no usable text; write a specific English title saying what the post shows)")
+                    else -> save.title.takeIf { it.isNotBlank() }?.let { appendLine("Original title: $it") }
+                }
             }
             save.description.takeIf { it.isNotBlank() && it != save.title }?.let { appendLine("Description: $it") }
             val text = save.contentText.trim()
@@ -82,17 +88,18 @@ class Analyzer(private val client: GeminiClient = GeminiClient()) {
         private val INSTRUCTIONS = """
             You are the organizer inside a personal bookmark app. Read the attached media and the saved text, work out what this item is, and return one JSON object matching the schema.
             Rules:
-            - Use only what the content actually supports. Never guess a title, work or fact. A wrong title is worse than "unknown": if you cannot identify it, use "unknown".
-            - Write every field in English: title, description, key_takeaways, tags, type, entity_name and entities. If a work has an official English title, use that exact official English title. Never output Spanish or another language; if there is no official English title, use the commonly used English title or the original title in Latin script, and "unknown" if unsure.
+            - Use only what the content actually supports for facts, entities and descriptions. A wrong entity or fact is worse than "unknown".
+            - title: follow the original-title rules exactly. If the original title is already in English, copy it character-for-character (never rewrite, shorten, clean or add punctuation; keep emojis). If the original title is not in English, translate it into English as literally as possible without summarizing. If there is no original title (an Instagram/TikTok caption with no usable first line), write a short, specific English title saying what the post shows; never output generic titles like Video, Post, Reel or Instagram video.
+            - title_is_english: true only when the original title was already in English and copied unchanged; false when it was translated or newly created.
+            - Write every other field in English: description, key_takeaways, tags, type, entity_name and entities. For an official English name of a work, use that exact official English name.
             - type: pick ONE short, singular, Title Case tag describing what the content is about, in English. For an anime use Anime; for manga use Manga; for a TV series use Series; for a film use Film; for a game use Game; for software use Software. Do not classify by the medium of the post: a video about a novel must be tagged Novel, not Video. Other good tags are Novel, Coding, Recipe, Workout, Product, Place. Never use generic words like Video, Image, Post or Link.
             - Reuse an existing type tag from the library list below (exactly as written) when it fits the content; if none fits, create a new singular tag. Keep tags singular and consistent.
-            - title: the official English name of the main work or item (anime, series, film, manga, manhwa, book, novel, game, recipe, product, place, software, article headline, etc.), kept short, or "unknown".
+            - entity_name: the single main named work, product, place or subject using its official English name (for example "Grand Theft Auto VI"), or "unknown". This is the found name shown on the item card, separate from the title.
             - description: 1-3 plain English sentences about what the item is and what the content shows or says.
             - key_takeaways: short list of the most useful concrete points from the content in English (empty list if none).
             - tags: short lowercase English topical keywords.
-            - entity_name: the single main named work, product, place or subject using its official English name, or "unknown".
             - entities: every named work, product, place or person that is clearly featured as a subject, using official English names; there may be several. Include entity_name when known.
-            - confidence: 0 to 1 for how confident you are in the identified title and entity.
+            - confidence: 0 to 1 for how confident you are in the identified entity.
             Return only JSON.
         """.trimIndent()
     }

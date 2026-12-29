@@ -75,6 +75,128 @@ class GeminiClient {
         }
     }
 
+    /** Text-only title translation / creation, used to restore titles on existing saves. */
+    suspend fun resolveTitle(
+        apiKey: String,
+        model: String,
+        source: String,
+        originalTitle: String,
+        contextText: String,
+    ): TitleOutcome = withContext(Dispatchers.IO) {
+        val prompt = buildString {
+            appendLine("You only handle the display title of a saved item. Return one JSON object.")
+            appendLine("- If original_title is not empty and is already in English: return it EXACTLY unchanged in \"title\" and set \"original_is_english\" true. Never rewrite, shorten or clean it.")
+            appendLine("- If original_title is not empty and is NOT in English: translate it into English as literally as possible in \"title\" and set \"original_is_english\" false. Do not summarize.")
+            appendLine("- If original_title is empty: the source had no usable caption line. Write a short, specific English title saying what the content shows, using the context below. Set \"original_is_english\" false. Never output generic titles like Video, Post or Instagram video.")
+            appendLine("Source: $source")
+            appendLine("original_title: ${originalTitle.ifBlank { "(none)" }}")
+            appendLine("Context: ${contextText.replace(Regex("""\s+"""), " ").trim().take(1800)}")
+            append("Return only JSON.")
+        }
+        val body = JSONObject()
+            .put("model", model)
+            .put("store", false)
+            .put(
+                "input",
+                JSONArray().put(JSONObject().put("type", "text").put("text", prompt)),
+            )
+            .put(
+                "response_format",
+                JSONObject()
+                    .put("type", "text")
+                    .put("mime_type", "application/json")
+                    .put("schema", titleSchema()),
+            )
+        try {
+            postTitleWithRetry(apiKey, body)
+        } catch (e: IOException) {
+            TitleOutcome.TransientError
+        } catch (e: Exception) {
+            TitleOutcome.PermanentError("Couldn't prepare the title request")
+        }
+    }
+
+    private suspend fun postTitleWithRetry(apiKey: String, body: JSONObject): TitleOutcome {
+        var attempt = 0
+        while (true) {
+            val outcome = postTitleOnce(apiKey, body)
+            val retryable = outcome is TitleOutcome.RateLimited || outcome is TitleOutcome.TransientError
+            if (!retryable || attempt >= MAX_INLINE_RETRIES) return outcome
+            val waitSeconds = when (outcome) {
+                is TitleOutcome.RateLimited -> outcome.retryAfterSeconds ?: (2L shl attempt)
+                else -> 2L shl attempt
+            }
+            if (waitSeconds > 25L) return outcome
+            delay(waitSeconds * 1000L + (0..400).random())
+            attempt++
+        }
+    }
+
+    private fun postTitleOnce(apiKey: String, body: JSONObject): TitleOutcome {
+        val request = Request.Builder()
+            .url("$BASE/interactions")
+            .header("x-goog-api-key", apiKey)
+            .header("Content-Type", "application/json")
+            .header("Api-Revision", API_REVISION)
+            .post(body.toString().toRequestBody(JSON_MEDIA))
+            .build()
+        return try {
+            client.newCall(request).execute().use { response ->
+                val text = response.body.string()
+                if (!response.isSuccessful) {
+                    return when (val outcome = mapTitleError(classifyError(response.code, text, response.header("Retry-After"), apiKey))) {
+                        is AnalysisOutcome.AuthOrConfigError -> TitleOutcome.AuthOrConfigError(outcome.message)
+                        is AnalysisOutcome.RateLimited -> TitleOutcome.RateLimited(outcome.retryAfterSeconds)
+                        AnalysisOutcome.TransientError -> TitleOutcome.TransientError
+                        is AnalysisOutcome.PermanentError -> TitleOutcome.PermanentError(outcome.message)
+                        else -> TitleOutcome.PermanentError("Request failed (${response.code})")
+                    }
+                }
+                val parsed = parseTitleResponse(extractOutputText(text))
+                    ?: return TitleOutcome.PermanentError("Couldn't read the AI title response")
+                parsed
+            }
+        } catch (e: IOException) {
+            TitleOutcome.TransientError
+        } catch (e: Exception) {
+            TitleOutcome.PermanentError("Unexpected error")
+        }
+    }
+
+    private fun mapTitleError(outcome: AnalysisOutcome): AnalysisOutcome = outcome
+
+    private fun parseTitleResponse(raw: String): TitleOutcome.Success? {
+        var text = raw.trim()
+        if (text.startsWith("```")) {
+            text = text.removePrefix("```json").removePrefix("```").trim()
+            if (text.endsWith("```")) text = text.dropLast(3).trim()
+        }
+        val start = text.indexOf('{')
+        val end = text.lastIndexOf('}')
+        if (start < 0 || end <= start) return null
+        return try {
+            val obj = JSONObject(text.substring(start, end + 1))
+            val title = obj.optString("title").trim()
+            if (title.isEmpty()) return null
+            TitleOutcome.Success(
+                title = title,
+                originalIsEnglish = obj.optBoolean("original_is_english", false),
+            )
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun titleSchema(): JSONObject = JSONObject()
+        .put("type", "object")
+        .put(
+            "properties",
+            JSONObject()
+                .put("title", JSONObject().put("type", "string"))
+                .put("original_is_english", JSONObject().put("type", "boolean")),
+        )
+        .put("required", JSONArray(listOf("title", "original_is_english")))
+
     suspend fun analyze(
         apiKey: String,
         model: String,
@@ -371,6 +493,7 @@ class GeminiClient {
         }
         val type = obj.optString("type").trim()
         val title = obj.optString("title").trim()
+        val titleIsEnglish = obj.optBoolean("title_is_english", true)
         val description = obj.optString("description").trim()
         val takeaways = stringList(obj.optJSONArray("key_takeaways"))
         val tags = stringList(obj.optJSONArray("tags")).map { it.trimStart('#') }.filter { it.isNotEmpty() }.distinct()
@@ -383,6 +506,7 @@ class GeminiClient {
         return AiAnalysis(
             type = type,
             title = title.ifEmpty { UNKNOWN },
+            titleIsEnglish = titleIsEnglish,
             description = description,
             keyTakeaways = takeaways,
             tags = tags,
@@ -422,8 +546,21 @@ class GeminiClient {
                     .put("type", "string")
                     .put(
                         "description",
-                        "Official English title of the main work or item, or \"unknown\" when the content does not " +
-                            "support a title. In English.",
+                        "If the original title is already in English, copy it EXACTLY unchanged, never " +
+                            "rewritten or shortened. If the original title is not in English, translate it " +
+                            "into English as literally as possible. If there is no original title " +
+                            "(an Instagram/TikTok caption with no usable first line), write a short specific " +
+                            "English title saying what the content shows (never generic like Video or Post).",
+                    ),
+            )
+            .put(
+                "title_is_english",
+                JSONObject()
+                    .put("type", "boolean")
+                    .put(
+                        "description",
+                        "True when the original title was already English; false when the title was " +
+                            "translated or newly created.",
                     ),
             )
             .put(
@@ -472,7 +609,7 @@ class GeminiClient {
                 "required",
                 JSONArray(
                     listOf(
-                        "type", "title", "description", "key_takeaways", "tags",
+                        "type", "title", "title_is_english", "description", "key_takeaways", "tags",
                         "entity_name", "entities", "confidence",
                     ),
                 ),

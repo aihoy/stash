@@ -30,13 +30,9 @@ class YtDlpFetcher(context: Context) {
             try {
                 withContext(Dispatchers.IO) {
                     YoutubeDL.getInstance().init(appContext)
-                    if (!prefs.getBoolean(KEY_UPDATED, false)) {
-                        try {
-                            YoutubeDL.getInstance().updateYoutubeDL(appContext, YoutubeDL.UpdateChannel._STABLE)
-                            prefs.edit().putBoolean(KEY_UPDATED, true).apply()
-                        } catch (e: Exception) {
-                            // Keep using the bundled yt-dlp; try updating again next time.
-                        }
+                    val lastSuccess = prefs.getLong(KEY_LAST_UPDATE_SUCCESS, 0L)
+                    if (lastSuccess == 0L || System.currentTimeMillis() - lastSuccess > UPDATE_INTERVAL_MS) {
+                        updateYtDlp(UPDATE_INTERVAL_MS)
                     }
                 }
                 initialized = true
@@ -49,12 +45,43 @@ class YtDlpFetcher(context: Context) {
         }
     }
 
+    /** Updates yt-dlp, at most once per interval. Returns true when the update ran successfully. */
+    private fun updateYtDlp(minIntervalMs: Long): Boolean {
+        val now = System.currentTimeMillis()
+        val lastAttempt = prefs.getLong(KEY_LAST_UPDATE_ATTEMPT, 0L)
+        if (lastAttempt > 0L && now - lastAttempt < minIntervalMs) return false
+        prefs.edit().putLong(KEY_LAST_UPDATE_ATTEMPT, now).apply()
+        return try {
+            YoutubeDL.getInstance().updateYoutubeDL(appContext, YoutubeDL.UpdateChannel._STABLE)
+            prefs.edit().putLong(KEY_LAST_UPDATE_SUCCESS, now).apply()
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
     private companion object {
-        const val KEY_UPDATED = "updated_ytdlp"
+        const val UPDATE_INTERVAL_MS = 24L * 60L * 60L * 1000L
+        const val FORCE_UPDATE_INTERVAL_MS = 60L * 60L * 1000L
+        const val KEY_LAST_UPDATE_ATTEMPT = "last_update_attempt"
+        const val KEY_LAST_UPDATE_SUCCESS = "last_update_success"
     }
 
     suspend fun fetch(url: String): FetchOutcome {
-        if (!ensureInitialized()) return FetchOutcome.Unavailable("yt-dlp init failed")
+        if (!ensureInitialized()) return FetchOutcome.Unavailable("yt-dlp couldn't start")
+        val first = fetchOnce(url)
+        if (first is FetchOutcome.Success && first.content.complete) return first
+        val updated = withContext(Dispatchers.IO) { updateYtDlp(FORCE_UPDATE_INTERVAL_MS) }
+        if (updated) {
+            val second = fetchOnce(url)
+            if (second is FetchOutcome.Success) return second
+            if (first is FetchOutcome.Success) return first
+            return second
+        }
+        return first
+    }
+
+    private suspend fun fetchOnce(url: String): FetchOutcome {
         return withContext(Dispatchers.IO) {
             try {
                 val request = YoutubeDLRequest(url).apply {
@@ -93,9 +120,40 @@ class YtDlpFetcher(context: Context) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                FetchOutcome.Unavailable("yt-dlp failed: ${e.message.orEmpty()}")
+                FetchOutcome.Unavailable("yt-dlp: ${extractYtDlpError(e)}")
             }
         }
+    }
+
+    private fun extractYtDlpError(e: Exception): String {
+        val raw = buildString {
+            append(e.message.orEmpty())
+            var cause = e.cause
+            var depth = 0
+            while (cause != null && cause !== e && depth < 3) {
+                val text = cause.message.orEmpty()
+                if (text.isNotEmpty() && !contains(text)) append('\n').append(text)
+                cause = cause.cause
+                depth++
+            }
+        }
+        val lines = raw.split('\n', '\r')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        val errors = lines.filter { line ->
+            line.contains("ERROR:", ignoreCase = true) ||
+                line.contains("Unsupported URL", ignoreCase = true) ||
+                line.startsWith("DownloadError", ignoreCase = true)
+        }
+        val chosen = when {
+            errors.isNotEmpty() -> errors.joinToString(" ")
+            else -> lines.filterNot { it.startsWith("WARNING", ignoreCase = true) }.joinToString(" ")
+        }
+        val clean = chosen.replace(Regex("""\s+"""), " ").trim()
+        return clean.ifEmpty {
+            lines.firstOrNull()?.replace(Regex("""\s+"""), " ")?.trim().orEmpty()
+                .ifEmpty { e.javaClass.simpleName }
+        }.take(280)
     }
 
     private fun downloadWithYtDlp(url: String): String? {

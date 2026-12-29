@@ -20,9 +20,10 @@ object TikTokFetcher {
             return FetchOutcome.Success(combine(ytContent, oembedContent))
         }
         if (oembedContent != null) return FetchOutcome.Success(oembedContent)
+        val ytReason = (ytOutcome as? FetchOutcome.Unavailable)?.reason
         return when {
             ytOutcome is FetchOutcome.NetworkError || oembed is FetchOutcome.NetworkError -> FetchOutcome.NetworkError
-            else -> FetchOutcome.Unavailable("TikTok content not available")
+            else -> FetchOutcome.Unavailable(ytReason ?: "TikTok content not available")
         }
     }
 

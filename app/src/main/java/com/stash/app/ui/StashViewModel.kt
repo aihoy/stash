@@ -9,18 +9,22 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.stash.app.StashApplication
 import com.stash.app.data.StashRepository
+import com.stash.app.data.VideoDownloadResult
 import com.stash.app.data.db.CollectionEntity
 import com.stash.app.data.db.EntityEntity
 import com.stash.app.data.db.SaveEntity
 import com.stash.app.ui.model.LibraryCollection
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 class StashViewModel(private val repository: StashRepository) : ViewModel() {
@@ -60,6 +64,12 @@ class StashViewModel(private val repository: StashRepository) : ViewModel() {
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
+
+    private val _videoLoading = MutableStateFlow<Set<String>>(emptySet())
+    val videoLoading: StateFlow<Set<String>> = _videoLoading.asStateFlow()
+
+    private val _videoErrors = MutableStateFlow<Map<String, String>>(emptyMap())
+    val videoErrors: StateFlow<Map<String, String>> = _videoErrors.asStateFlow()
 
     fun createCollection(name: String, coverUri: Uri?) {
         val clean = name.trim()
@@ -127,8 +137,56 @@ class StashViewModel(private val repository: StashRepository) : ViewModel() {
 
     fun reanalyzeSave(saveId: String) {
         viewModelScope.launch {
+            val needsVideo = repository.needsVideoDownload(saveId)
+            if (needsVideo) {
+                _videoLoading.update { it + saveId }
+                _videoErrors.update { it - saveId }
+                try {
+                    val result = repository.ensureVideoForSave(saveId)
+                    if (result is VideoDownloadResult.Failed) {
+                        _videoErrors.update { it + (saveId to result.reason) }
+                    }
+                } finally {
+                    _videoLoading.update { it - saveId }
+                }
+            }
             repository.reanalyzeSave(saveId)
             _messages.tryEmit("Reanalyzing…")
+        }
+    }
+
+    /** Downloads the video again for old Instagram/TikTok saves that were analyzed before videos were kept. */
+    fun ensureVideo(saveId: String) {
+        if (saveId in _videoLoading.value) return
+        viewModelScope.launch {
+            if (!repository.needsVideoDownload(saveId)) {
+                _videoErrors.update { it - saveId }
+                return@launch
+            }
+            downloadVideo(saveId)
+        }
+    }
+
+    fun retryVideo(saveId: String) {
+        if (saveId in _videoLoading.value) return
+        viewModelScope.launch {
+            _videoErrors.update { it - saveId }
+            downloadVideo(saveId)
+        }
+    }
+
+    private suspend fun downloadVideo(saveId: String) {
+        _videoLoading.update { it + saveId }
+        _videoErrors.update { it - saveId }
+        try {
+            when (val result = repository.ensureVideoForSave(saveId)) {
+                is VideoDownloadResult.Failed -> {
+                    _videoErrors.update { it + (saveId to result.reason) }
+                }
+                else -> _videoErrors.update { it - saveId }
+            }
+        } finally {
+            _videoLoading.update { it - saveId }
         }
     }
 

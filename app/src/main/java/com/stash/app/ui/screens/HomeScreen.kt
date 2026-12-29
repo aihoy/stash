@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -25,14 +27,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -47,10 +53,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.stash.app.data.db.CollectionEntity
 import com.stash.app.data.db.SaveEntity
@@ -84,72 +93,271 @@ fun HomeScreen(
 ) {
     var tab by rememberSaveable { mutableStateOf(HomeTab.Saves) }
     var selectedIds by remember { mutableStateOf(setOf<String>()) }
-    val validSelected = selectedIds.intersect(saves.map { it.id }.toSet())
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var activeSource by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val hasAnySaves = saves.isNotEmpty()
+    val presentSources = remember(saves) {
+        val extras = saves.map { it.source.trim().lowercase() }
+            .filter { it.isNotEmpty() && it !in STANDARD_SOURCES }
+            .distinct()
+            .sorted()
+        STANDARD_SOURCES + extras
+    }
+    val selectedSource = activeSource?.takeIf { source ->
+        presentSources.any { it.equals(source, ignoreCase = true) }
+    }
+    val filteredSaves = remember(saves, searchQuery, selectedSource) {
+        saves.filter { save ->
+            (selectedSource == null || save.source.equals(selectedSource, ignoreCase = true)) &&
+                matchesSearch(save, searchQuery)
+        }
+    }
+    val validSelected = selectedIds.intersect(filteredSaves.map { it.id }.toSet())
     val hasSelection = tab == HomeTab.Saves && validSelected.isNotEmpty()
 
     BackHandler(enabled = hasSelection) { selectedIds = emptySet() }
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .statusBarsPadding()
-            .padding(top = 14.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+            .imePadding(),
     ) {
-        if (hasSelection) {
-            SelectionHeader(
-                count = validSelected.size,
-                onClear = { selectedIds = emptySet() },
-            )
-        } else {
-            PillSegmentedControl(
-                options = HomeTab.entries,
-                selected = tab,
-                label = { it.label },
-                onSelect = { newTab ->
-                    selectedIds = emptySet()
-                    tab = newTab
-                },
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .padding(top = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            if (hasSelection) {
+                SelectionHeader(
+                    count = validSelected.size,
+                    onClear = { selectedIds = emptySet() },
+                )
+            } else {
+                PillSegmentedControl(
+                    options = HomeTab.entries,
+                    selected = tab,
+                    label = { it.label },
+                    onSelect = { newTab ->
+                        selectedIds = emptySet()
+                        tab = newTab
+                    },
+                )
+            }
+            if (tab == HomeTab.Saves && !hasSelection) {
+                HomeFiltersRow(
+                    sources = presentSources,
+                    selected = selectedSource,
+                    onSelect = { activeSource = it },
+                )
+            }
+            AnimatedContent(
+                targetState = tab,
+                transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(150)) },
+                label = "homeTabContent",
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+            ) { current ->
+                when (current) {
+                    HomeTab.Saves -> SavesTab(
+                        saves = filteredSaves,
+                        hasAnySaves = hasAnySaves,
+                        collections = collections,
+                        selectedIds = validSelected,
+                        onSelectionChange = { selectedIds = it },
+                        onOpenSave = onOpenSave,
+                        onMoveSaves = { ids, target ->
+                            selectedIds = emptySet()
+                            onMoveSaves(ids, target)
+                        },
+                        onDeleteSaves = { ids ->
+                            selectedIds = emptySet()
+                            onDeleteSaves(ids)
+                        },
+                        onUpdateSave = { id, title, note, collectionId ->
+                            selectedIds = emptySet()
+                            onUpdateSave(id, title, note, collectionId)
+                        },
+                    )
+                    HomeTab.Library -> LibraryTab(
+                        library = library,
+                        onOpenCollection = onOpenCollection,
+                        onCreateCollection = onCreateCollection,
+                        onRenameCollection = onRenameCollection,
+                        onSetCollectionCover = onSetCollectionCover,
+                        onRemoveCollectionCover = onRemoveCollectionCover,
+                        onSetCollectionPinned = onSetCollectionPinned,
+                        onDeleteCollection = onDeleteCollection,
+                    )
+                }
+            }
+        }
+
+        if (tab == HomeTab.Saves && !hasSelection) {
+            HomeSearchBar(
+                query = searchQuery,
+                onQueryChange = { searchQuery = it },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(start = 24.dp, end = 24.dp, bottom = 90.dp),
             )
         }
-        AnimatedContent(
-            targetState = tab,
-            transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(150)) },
-            label = "homeTabContent",
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-        ) { current ->
-            when (current) {
-                HomeTab.Saves -> SavesTab(
-                    saves = saves,
-                    collections = collections,
-                    selectedIds = validSelected,
-                    onSelectionChange = { selectedIds = it },
-                    onOpenSave = onOpenSave,
-                    onMoveSaves = { ids, target ->
-                        selectedIds = emptySet()
-                        onMoveSaves(ids, target)
-                    },
-                    onDeleteSaves = { ids ->
-                        selectedIds = emptySet()
-                        onDeleteSaves(ids)
-                    },
-                    onUpdateSave = { id, title, note, collectionId ->
-                        selectedIds = emptySet()
-                        onUpdateSave(id, title, note, collectionId)
-                    },
-                )
-                HomeTab.Library -> LibraryTab(
-                    library = library,
-                    onOpenCollection = onOpenCollection,
-                    onCreateCollection = onCreateCollection,
-                    onRenameCollection = onRenameCollection,
-                    onSetCollectionCover = onSetCollectionCover,
-                    onRemoveCollectionCover = onRemoveCollectionCover,
-                    onSetCollectionPinned = onSetCollectionPinned,
-                    onDeleteCollection = onDeleteCollection,
-                )
+    }
+}
+
+private fun matchesSearch(save: SaveEntity, rawQuery: String): Boolean {
+    val query = rawQuery.trim()
+    if (query.isEmpty()) return true
+    return save.title.contains(query, ignoreCase = true) ||
+        save.originalTitle.contains(query, ignoreCase = true) ||
+        save.contentText.contains(query, ignoreCase = true) ||
+        save.description.contains(query, ignoreCase = true) ||
+        save.tags.contains(query, ignoreCase = true) ||
+        save.note.contains(query, ignoreCase = true) ||
+        save.entityName.contains(query, ignoreCase = true) ||
+        save.entities.contains(query, ignoreCase = true)
+}
+
+@Composable
+private fun HomeFiltersRow(
+    sources: List<String>,
+    selected: String?,
+    onSelect: (String?) -> Unit,
+) {
+    if (sources.isEmpty()) return
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 18.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        HomeFilterChip(
+            label = "All",
+            selected = selected == null,
+            onClick = { onSelect(null) },
+        )
+        sources.forEach { source ->
+            val isSelected = selected != null && selected.equals(source, ignoreCase = true)
+            HomeFilterChip(
+                label = sourceFilterLabel(source),
+                selected = isSelected,
+                onClick = { onSelect(if (isSelected) null else source) },
+            )
+        }
+    }
+}
+
+private val STANDARD_SOURCES = listOf("instagram", "youtube", "tiktok", "web", "image", "text")
+
+private fun sourceFilterLabel(source: String): String = when (source.lowercase()) {
+    "instagram" -> "Instagram"
+    "youtube" -> "YouTube"
+    "tiktok" -> "TikTok"
+    "web" -> "Web"
+    "image" -> "Photos"
+    "text" -> "Notes"
+    "note" -> "Notes"
+    else -> source.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+}
+
+@Composable
+private fun HomeFilterChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(50),
+        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 15.dp, vertical = 8.dp),
+        )
+    }
+}
+
+@Suppress("DEPRECATION")
+@Composable
+private fun HomeSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+        shadowElevation = 10.dp,
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 16.dp, end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Search,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(21.dp),
+            )
+            Spacer(Modifier.width(10.dp))
+            BasicTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(vertical = 14.dp),
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(
+                    color = MaterialTheme.colorScheme.onSurface,
+                ),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                decorationBox = { innerTextField ->
+                    Box(contentAlignment = Alignment.CenterStart) {
+                        if (query.isEmpty()) {
+                            Text(
+                                text = "Search titles, captions, tags, notes…",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        innerTextField()
+                    }
+                },
+            )
+            if (query.isNotEmpty()) {
+                Surface(
+                    onClick = { onQueryChange("") },
+                    modifier = Modifier.size(36.dp),
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Clear search",
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            } else {
+                Spacer(Modifier.width(8.dp))
             }
         }
     }
@@ -195,6 +403,7 @@ private fun SelectionHeader(
 @Composable
 private fun SavesTab(
     saves: List<SaveEntity>,
+    hasAnySaves: Boolean,
     collections: List<CollectionEntity>,
     selectedIds: Set<String>,
     onSelectionChange: (Set<String>) -> Unit,
@@ -212,12 +421,21 @@ private fun SavesTab(
     val selectedSaves = saves.filter { it.id in selectedIds }
 
     if (saves.isEmpty()) {
-        EmptyState(
-            icon = Icons.Rounded.BookmarkBorder,
-            title = "Nothing saved yet",
-            body = "Share a link or image to Stash and it will show up here.",
-            modifier = modifier,
-        )
+        if (hasAnySaves) {
+            EmptyState(
+                icon = Icons.Rounded.Search,
+                title = "No saves found",
+                body = "Try a different search or clear the filters.",
+                modifier = modifier,
+            )
+        } else {
+            EmptyState(
+                icon = Icons.Rounded.BookmarkBorder,
+                title = "Nothing saved yet",
+                body = "Share a link or image to Stash and it will show up here.",
+                modifier = modifier,
+            )
+        }
         return
     }
 
@@ -229,7 +447,7 @@ private fun SavesTab(
                 start = 18.dp,
                 end = 18.dp,
                 top = 18.dp,
-                bottom = if (hasSelection) 178.dp else 118.dp,
+                bottom = if (hasSelection) 178.dp else 190.dp,
             ),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalItemSpacing = 16.dp,
