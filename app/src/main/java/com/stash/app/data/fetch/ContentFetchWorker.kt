@@ -9,6 +9,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.stash.app.StashApplication
+import com.stash.app.data.ai.AnalysisScheduler
 import kotlinx.coroutines.CancellationException
 
 class ContentFetchWorker(
@@ -19,13 +20,26 @@ class ContentFetchWorker(
         val app = applicationContext as? StashApplication ?: return Result.success()
         return try {
             app.repository.resolvePendingShareLinks()
-            val retry = app.repository.fetchPendingContent()
+            var retry = false
+            var rounds = 0
+            while (rounds < MAX_ROUNDS && app.repository.hasPendingContentWork()) {
+                retry = app.repository.fetchPendingContent()
+                if (retry) break
+                rounds++
+            }
+            if (app.repository.hasPendingAnalysis()) {
+                AnalysisScheduler.schedule(app)
+            }
             if (retry) Result.retry() else Result.success()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Result.retry()
         }
+    }
+
+    private companion object {
+        const val MAX_ROUNDS = 20
     }
 }
 
@@ -40,6 +54,6 @@ object ContentFetchScheduler {
             .setConstraints(constraints)
             .build()
         WorkManager.getInstance(context.applicationContext)
-            .enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+            .enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.KEEP, request)
     }
 }

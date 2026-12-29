@@ -77,6 +77,36 @@ interface SaveDao {
     @Query("UPDATE saves SET aspectRatio = :aspectRatio WHERE id = :id")
     suspend fun updateAspectRatio(id: String, aspectRatio: Float)
 
+    @Query(
+        "UPDATE saves SET title = :title, type = :type, description = :description, tags = :tags, " +
+            "takeaways = :takeaways, entities = :entities, entityName = :entityName, " +
+            "confidence = :confidence, status = :status, statusMessage = '' WHERE id = :id",
+    )
+    suspend fun applyAnalysisResult(
+        id: String,
+        title: String,
+        type: String,
+        description: String,
+        tags: String,
+        takeaways: String,
+        entities: String,
+        entityName: String,
+        confidence: Double,
+        status: String,
+    )
+
+    @Query("UPDATE saves SET status = :status, statusMessage = :message WHERE id = :id")
+    suspend fun updateStatusWithMessage(id: String, status: String, message: String)
+
+    @Query("UPDATE saves SET statusMessage = :message WHERE status = :status")
+    suspend fun setStatusMessageForStatus(status: String, message: String)
+
+    @Query("UPDATE saves SET statusMessage = '' WHERE status = :status")
+    suspend fun clearStatusMessage(status: String)
+
+    @Query("UPDATE saves SET status = :fetched, statusMessage = '' WHERE status = :failed")
+    suspend fun resetFailedAnalyses(fetched: String, failed: String)
+
     @Query("UPDATE saves SET status = :status WHERE id = :id")
     suspend fun updateStatus(id: String, status: String)
 

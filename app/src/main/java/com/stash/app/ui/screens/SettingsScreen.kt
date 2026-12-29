@@ -9,11 +9,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -23,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -34,35 +37,49 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.stash.app.data.settings.AccentColor
+import com.stash.app.data.settings.AiSettingsStore
 import com.stash.app.data.settings.ThemeBackground
 import com.stash.app.data.settings.ThemeSettings
+import com.stash.app.ui.AiSettingsViewModel
 import com.stash.app.ui.components.PillSegmentedControl
 import com.stash.app.ui.theme.color
 
+@Suppress("DEPRECATION")
 @Composable
 fun SettingsScreen(
     theme: ThemeSettings,
     onBackgroundSelected: (ThemeBackground) -> Unit,
     onAccentSelected: (AccentColor) -> Unit,
+    aiViewModel: AiSettingsViewModel,
     modifier: Modifier = Modifier,
 ) {
+    val aiState by aiViewModel.state.collectAsStateWithLifecycle()
     Column(
         modifier = modifier
             .fillMaxSize()
-            .statusBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 22.dp)
-            .padding(top = 24.dp, bottom = 112.dp),
+            .statusBarsPadding(),
     ) {
         Text(
             text = "Settings",
             style = MaterialTheme.typography.headlineLarge,
             color = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 24.dp, bottom = 16.dp),
         )
-        Spacer(Modifier.height(28.dp))
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 22.dp)
+                .padding(bottom = 112.dp),
+        ) {
         Text(
             text = "APPEARANCE",
             style = MaterialTheme.typography.labelMedium,
@@ -116,6 +133,83 @@ fun SettingsScreen(
                     }
                 }
             }
+        }
+
+        Spacer(Modifier.height(32.dp))
+        Text(
+            text = "AI",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            letterSpacing = 1.4.sp,
+        )
+        Spacer(Modifier.height(10.dp))
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp),
+            ) {
+                Text(
+                    text = "Gemini API key",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(Modifier.height(10.dp))
+                StashTextField(
+                    value = aiState.apiKey,
+                    onValueChange = aiViewModel::onKeyChange,
+                    placeholder = "Paste your API key",
+                    label = "API key",
+                    visualTransformation = PasswordVisualTransformation(),
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Encrypted with Android Keystore on this device. Never logged.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(22.dp))
+                Text(
+                    text = "Model",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(Modifier.height(10.dp))
+                StashTextField(
+                    value = aiState.model,
+                    onValueChange = aiViewModel::onModelChange,
+                    placeholder = AiSettingsStore.DEFAULT_MODEL,
+                    label = "Model name",
+                )
+                Spacer(Modifier.height(18.dp))
+                Button(
+                    onClick = aiViewModel::testKey,
+                    enabled = aiState.apiKey.isNotBlank() && !aiState.testing,
+                    shape = RoundedCornerShape(50),
+                    contentPadding = PaddingValues(horizontal = 22.dp, vertical = 10.dp),
+                ) {
+                    Text(
+                        text = if (aiState.testing) "Testing…" else "Test key",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                val message = aiState.testMessage
+                if (message != null) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (aiState.testOk) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        }
         }
     }
 }

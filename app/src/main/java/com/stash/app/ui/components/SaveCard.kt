@@ -37,30 +37,6 @@ import com.stash.app.data.db.SaveEntity
 import com.stash.app.data.db.SaveStatus
 import com.stash.app.data.db.images
 
-val SAVE_TYPES = listOf(
-    "anime", "series", "film", "manga", "manhwa", "book", "software", "game",
-    "recipe", "workout", "product", "place", "article", "video", "note", "other",
-)
-
-private val TYPE_LABELS = mapOf(
-    "anime" to "Anime",
-    "series" to "Series",
-    "film" to "Film",
-    "manga" to "Manga",
-    "manhwa" to "Manhwa",
-    "book" to "Book",
-    "software" to "Software",
-    "game" to "Game",
-    "recipe" to "Recipe",
-    "workout" to "Workout",
-    "product" to "Product",
-    "place" to "Place",
-    "article" to "Article",
-    "video" to "Video",
-    "note" to "Note",
-    "other" to "Other",
-)
-
 private val SOURCE_LABELS = mapOf(
     "instagram" to "Instagram",
     "youtube" to "YouTube",
@@ -71,21 +47,9 @@ private val SOURCE_LABELS = mapOf(
     "image" to "Image",
 )
 
-fun typeLabel(type: String): String {
-    val key = type.lowercase()
-    return TYPE_LABELS[key] ?: key.replaceFirstChar { it.uppercase() }.ifEmpty { "Other" }
-}
-
 fun sourceLabel(source: String): String {
     val key = source.lowercase()
     return SOURCE_LABELS[key] ?: key.replaceFirstChar { it.uppercase() }
-}
-
-fun orderTypes(types: Collection<String>): List<String> {
-    val present = types.map { it.lowercase() }.toSet()
-    val ordered = SAVE_TYPES.filter { it in present }
-    val extra = present.filter { it !in SAVE_TYPES }.sorted()
-    return ordered + extra
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -144,17 +108,41 @@ fun SaveCard(
                     )
                     if (save.type.isNotBlank()) {
                         Badge(
-                            text = typeLabel(save.type),
+                            text = save.type,
                             background = MaterialTheme.colorScheme.primary,
                             content = MaterialTheme.colorScheme.onPrimary,
                         )
                     }
                 }
-                if (save.status == SaveStatus.NEEDS_MORE_INFO) {
+                val statusText = when (save.status) {
+                    SaveStatus.NEEDS_MORE_INFO -> "Needs more info"
+                    SaveStatus.FETCHED -> if (save.statusMessage.isBlank()) {
+                        "Waiting for AI"
+                    } else {
+                        "Waiting for AI · ${save.statusMessage}"
+                    }
+                    SaveStatus.ANALYSIS_FAILED -> if (save.statusMessage.isBlank()) {
+                        "Analysis failed"
+                    } else {
+                        "Analysis failed · ${save.statusMessage}"
+                    }
+                    else -> null
+                }
+                if (statusText != null) {
+                    val failure = save.status == SaveStatus.ANALYSIS_FAILED
                     Badge(
-                        text = "Needs more info",
-                        background = Color(0xCC3A2E16),
-                        content = Color(0xFFFFC66B),
+                        text = statusText,
+                        background = when {
+                            save.status == SaveStatus.NEEDS_MORE_INFO -> Color(0xCC3A2E16)
+                            failure -> Color(0xCC3A1A1A)
+                            else -> Color(0xCC1E2636)
+                        },
+                        content = when {
+                            save.status == SaveStatus.NEEDS_MORE_INFO -> Color(0xFFFFC66B)
+                            failure -> Color(0xFFFF8A8A)
+                            else -> Color(0xFFB9C7E6)
+                        },
+                        maxLines = 2,
                     )
                 }
             }
@@ -235,9 +223,10 @@ private fun Badge(
     text: String,
     background: Color,
     content: Color,
+    maxLines: Int = 1,
 ) {
     Surface(
-        shape = RoundedCornerShape(50),
+        shape = if (maxLines > 1) RoundedCornerShape(12.dp) else RoundedCornerShape(50),
         color = background,
         contentColor = content,
     ) {
@@ -245,7 +234,8 @@ private fun Badge(
             text = text,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
+            maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
         )
     }

@@ -50,6 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -60,6 +61,7 @@ import com.stash.app.ui.model.LibraryCollection
 
 const val MAX_COLLECTION_NAME = 60
 
+@Suppress("DEPRECATION")
 @Composable
 fun StashTextField(
     value: String,
@@ -69,6 +71,7 @@ fun StashTextField(
     label: String? = null,
     singleLine: Boolean = true,
     minLines: Int = 1,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
 ) {
     OutlinedTextField(
         value = value,
@@ -83,6 +86,7 @@ fun StashTextField(
         label = label?.let { { Text(it) } },
         singleLine = singleLine,
         minLines = minLines,
+        visualTransformation = visualTransformation,
         shape = RoundedCornerShape(18.dp),
         textStyle = MaterialTheme.typography.bodyLarge,
         colors = OutlinedTextFieldDefaults.colors(

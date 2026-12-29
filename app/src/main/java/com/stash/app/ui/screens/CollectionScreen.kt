@@ -72,9 +72,7 @@ import com.stash.app.data.db.SaveEntity
 import com.stash.app.ui.components.EmptyState
 import com.stash.app.ui.components.SaveCard
 import com.stash.app.ui.components.ThumbnailImage
-import com.stash.app.ui.components.orderTypes
 import com.stash.app.ui.components.sourceLabel
-import com.stash.app.ui.components.typeLabel
 
 @Composable
 fun CollectionScreen(
@@ -114,7 +112,10 @@ fun CollectionScreen(
     }
 
     val collectionSaves = saves.filter { it.collectionId == collectionId }
-    val presentTypes = orderTypes(collectionSaves.mapNotNull { it.type.takeIf(String::isNotBlank) })
+    val presentTypes = collectionSaves
+        .mapNotNull { it.type.takeIf(String::isNotBlank) }
+        .distinct()
+        .sortedBy { it.lowercase() }
     var selectedType by rememberSaveable { mutableStateOf<String?>(null) }
     val activeType = selectedType?.takeIf { it in presentTypes }
     val filteredSaves = if (activeType == null) {
@@ -221,7 +222,7 @@ fun CollectionScreen(
                 )
                 presentTypes.forEach { type ->
                     FilterPill(
-                        label = typeLabel(type),
+                        label = type,
                         selected = activeType == type,
                         onClick = {
                             selectedType = type
@@ -248,7 +249,7 @@ fun CollectionScreen(
 
                 filteredSaves.isEmpty() -> EmptyState(
                     icon = Icons.Rounded.BookmarkBorder,
-                    title = "No ${typeLabel(activeType.orEmpty())} saves",
+                    title = "No ${activeType.orEmpty()} saves",
                     body = "Try another type filter.",
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -547,7 +548,7 @@ private fun AddSavesSheet(
                                     Spacer(Modifier.height(2.dp))
                                     Text(
                                         text = listOfNotNull(
-                                            save.type.takeIf { it.isNotBlank() }?.let(::typeLabel),
+                                            save.type.takeIf { it.isNotBlank() },
                                             fromCollection?.let { "In $it" } ?: sourceLabel(save.source),
                                         ).joinToString(" · "),
                                         style = MaterialTheme.typography.bodySmall,

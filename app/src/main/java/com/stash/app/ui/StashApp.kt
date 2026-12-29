@@ -53,6 +53,7 @@ fun StashApp(
     onBackgroundSelected: (ThemeBackground) -> Unit,
     onAccentSelected: (AccentColor) -> Unit,
     viewModel: StashViewModel,
+    aiViewModel: AiSettingsViewModel,
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -125,6 +126,7 @@ fun StashApp(
                     theme = theme,
                     onBackgroundSelected = onBackgroundSelected,
                     onAccentSelected = onAccentSelected,
+                    aiViewModel = aiViewModel,
                 )
             }
             composable(

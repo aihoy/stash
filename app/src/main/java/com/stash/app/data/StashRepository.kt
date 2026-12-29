@@ -3,6 +3,7 @@ package com.stash.app.data
 import android.content.Context
 import android.net.Uri
 import androidx.room.withTransaction
+import com.stash.app.data.ai.AiAnalysis
 import com.stash.app.data.db.CollectionEntity
 import com.stash.app.data.db.SaveEntity
 import com.stash.app.data.db.SaveStatus
@@ -205,6 +206,78 @@ class StashRepository(
         save.sourceUrl != null && (save.status.isEmpty() || save.status == SaveStatus.PENDING_FETCH)
     }
 
+    suspend fun hasPendingAnalysis(): Boolean = saveDao.getAll().any { it.status == SaveStatus.FETCHED }
+
+    suspend fun getPendingAnalysis(): List<SaveEntity> = saveDao.getAll()
+        .filter { it.status == SaveStatus.FETCHED }
+        .sortedBy { it.createdAt }
+
+    suspend fun applyAnalysis(save: SaveEntity, analysis: AiAnalysis) {
+        val title = analysis.title
+            .takeIf { it.isNotBlank() && !it.equals("unknown", ignoreCase = true) }
+            ?: save.title
+        val existingTypes = saveDao.getAll().mapNotNull { it.type.takeIf(String::isNotBlank) }
+        val type = normalizeTypeTag(analysis.type, existingTypes)
+        saveDao.applyAnalysisResult(
+            id = save.id,
+            title = title,
+            type = type,
+            description = analysis.description.ifBlank { save.description },
+            tags = analysis.tags.joinToString("\n"),
+            takeaways = analysis.keyTakeaways.joinToString("\n"),
+            entities = analysis.entities.joinToString("\n"),
+            entityName = analysis.entityName,
+            confidence = analysis.confidence,
+            status = SaveStatus.ANALYZED,
+        )
+        deleteMediaFiles(save)
+    }
+
+    suspend fun markAnalysisFailed(id: String, message: String) {
+        val save = saveDao.getByIds(listOf(id)).firstOrNull()
+        saveDao.updateStatusWithMessage(id, SaveStatus.ANALYSIS_FAILED, message.take(MAX_STATUS_MESSAGE))
+        if (save != null) deleteMediaFiles(save)
+    }
+
+    suspend fun setWaitingMessageForAllPending(message: String) {
+        saveDao.setStatusMessageForStatus(SaveStatus.FETCHED, message.take(MAX_STATUS_MESSAGE))
+    }
+
+    suspend fun setWaitingMessageForSave(id: String, message: String) {
+        saveDao.updateStatusWithMessage(id, SaveStatus.FETCHED, message.take(MAX_STATUS_MESSAGE))
+    }
+
+    /** Retry pending and failed analyses after the user changes the API key or model. */
+    suspend fun retryFailedAnalyses() {
+        saveDao.resetFailedAnalyses(SaveStatus.FETCHED, SaveStatus.ANALYSIS_FAILED)
+        saveDao.clearStatusMessage(SaveStatus.FETCHED)
+    }
+
+    suspend fun existingTypeTags(): List<String> = saveDao.getAll()
+        .mapNotNull { it.type.takeIf(String::isNotBlank) }
+        .distinct()
+        .sortedBy { it.lowercase() }
+
+    private fun normalizeTypeTag(raw: String, existing: List<String>): String {
+        val clean = raw.trim()
+            .replace(Regex("""\s+"""), " ")
+            .trim('.', ',', ';', ':', '#')
+            .take(32)
+        if (clean.isEmpty()) return "Other"
+        existing.firstOrNull { it.equals(clean, ignoreCase = true) }?.let { return it }
+        val singular = clean.removeSuffix("s")
+        if (singular != clean) {
+            existing.firstOrNull { it.equals(singular, ignoreCase = true) }?.let { return it }
+        }
+        return clean.split(' ').joinToString(" ") { word ->
+            word.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+        }
+    }
+
+    private suspend fun deleteMediaFiles(save: SaveEntity) {
+        save.media.forEach { deleteOwnedFile(it, "media") }
+    }
+
     /** Fills in aspect ratios for saves created before the staggered grid existed. */
     suspend fun backfillAspectRatios() {
         val missing = saveDao.getAll().filter { it.aspectRatio <= 0f && it.thumbnailPath != null }
@@ -358,5 +431,9 @@ class StashRepository(
             val file = File(path).canonicalFile
             if (file.parentFile == dir) file.delete()
         }
+    }
+
+    companion object {
+        private const val MAX_STATUS_MESSAGE = 160
     }
 }

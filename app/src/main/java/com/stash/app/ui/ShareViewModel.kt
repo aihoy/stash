@@ -9,6 +9,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.stash.app.StashApplication
 import com.stash.app.data.StashRepository
+import com.stash.app.data.ai.AnalysisScheduler
 import com.stash.app.data.db.CollectionEntity
 import com.stash.app.data.fetch.ContentFetchScheduler
 import com.stash.app.data.share.ShareLinks
@@ -107,6 +108,8 @@ class ShareViewModel(
     private fun scheduleContentFetch(payload: SharePayload) {
         if (payload.texts.any { ShareLinks.firstUrl(it) != null }) {
             ContentFetchScheduler.schedule(appContext)
+        } else {
+            AnalysisScheduler.schedule(appContext)
         }
     }
 

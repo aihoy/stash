@@ -12,6 +12,10 @@ object SaveStatus {
     const val FETCHED = "fetched"
     /** Fetching failed; caption/thumbnail may still be partially present. */
     const val NEEDS_MORE_INFO = "needs_more_info"
+    /** Content ready and waiting for AI analysis (or analyzed already). */
+    const val ANALYZED = "analyzed"
+    /** AI analysis finished with a permanent error; content is kept. */
+    const val ANALYSIS_FAILED = "analysis_failed"
 }
 
 @Entity(tableName = "collections")
@@ -53,8 +57,16 @@ data class SaveEntity(
     /** Newline-separated temporary media files (video/images) waiting for AI analysis. */
     val mediaPaths: String = "",
     val status: String = "",
+    /** Short reason shown on the card while waiting or after an analysis failure. */
+    val statusMessage: String = "",
     /** Width / height of the cover image so cards keep its real shape. 0 = unknown. */
     val aspectRatio: Float = 0f,
+    /** Newline-separated AI tags, key takeaways and named entities. */
+    val tags: String = "",
+    val takeaways: String = "",
+    val entities: String = "",
+    val entityName: String = "",
+    val confidence: Double = 0.0,
 )
 
 /** Local images attached to this save (shared images), cover first. */

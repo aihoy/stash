@@ -11,8 +11,10 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.stash.app.data.ai.AnalysisScheduler
 import com.stash.app.data.fetch.ContentFetchScheduler
 import com.stash.app.data.share.PendingNotices
+import com.stash.app.ui.AiSettingsViewModel
 import com.stash.app.ui.MainViewModel
 import com.stash.app.ui.StashApp
 import com.stash.app.ui.StashViewModel
@@ -22,6 +24,7 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     private val themeViewModel: MainViewModel by viewModels { MainViewModel.Factory }
     private val stashViewModel: StashViewModel by viewModels { StashViewModel.Factory }
+    private val aiSettingsViewModel: AiSettingsViewModel by viewModels { AiSettingsViewModel.Factory }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
@@ -38,6 +41,9 @@ class MainActivity : ComponentActivity() {
             if (app.repository.hasPendingContentWork()) {
                 ContentFetchScheduler.schedule(this@MainActivity)
             }
+            if (app.aiSettings.current().geminiKey.isNotBlank() && app.repository.hasPendingAnalysis()) {
+                AnalysisScheduler.schedule(this@MainActivity)
+            }
         }
         setContent {
             val theme by themeViewModel.theme.collectAsStateWithLifecycle()
@@ -47,6 +53,7 @@ class MainActivity : ComponentActivity() {
                     onBackgroundSelected = themeViewModel::setBackground,
                     onAccentSelected = themeViewModel::setAccent,
                     viewModel = stashViewModel,
+                    aiViewModel = aiSettingsViewModel,
                 )
             }
         }
