@@ -18,6 +18,28 @@ object SaveStatus {
     const val ANALYSIS_FAILED = "analysis_failed"
 }
 
+object EntityStatus {
+    /** Waiting for a lookup from an official source. */
+    const val PENDING = "pending"
+    /** Matched to an official page; details filled in. */
+    const val RESOLVED = "resolved"
+    /** Several results matched; the user needs to pick one. */
+    const val PICK = "pick"
+    /** Looked up, nothing found. */
+    const val NOT_FOUND = "not_found"
+    /** The provider needs an API key (or rejected the saved one). */
+    const val NEEDS_KEY = "needs_key"
+    /** No official source for this kind of content; shown with an icon only. */
+    const val LOCAL = "local"
+}
+
+object EntityProvider {
+    const val ANILIST = "anilist"
+    const val TMDB = "tmdb"
+    const val RAWG = "rawg"
+    const val GITHUB = "github"
+}
+
 @Entity(tableName = "collections")
 data class CollectionEntity(
     @PrimaryKey val id: String,
@@ -67,7 +89,55 @@ data class SaveEntity(
     val entities: String = "",
     val entityName: String = "",
     val confidence: Double = 0.0,
+    /** Archived saves are hidden from Saves and Library until restored. */
+    val archived: Boolean = false,
 )
+
+/** Official cover/info for one thing found in my saves. Keyed by the normalized AI name. */
+@Entity(tableName = "entities")
+data class EntityEntity(
+    @PrimaryKey val entityKey: String,
+    /** Display name: the official English name once resolved, otherwise the AI name. */
+    val name: String,
+    val rawName: String,
+    /** Short category, e.g. Anime, Film, Game, Software. */
+    val category: String,
+    val provider: String = "",
+    val providerId: String = "",
+    val coverUrl: String = "",
+    val year: String = "",
+    val genres: String = "",
+    val synopsis: String = "",
+    val score: String = "",
+    val link: String = "",
+    val status: String = EntityStatus.PENDING,
+    val statusMessage: String = "",
+    /** JSON array of alternatives when the match is uncertain. */
+    val candidatesJson: String = "[]",
+    val updatedAt: Long = 0L,
+)
+
+object EntityKeys {
+    fun of(name: String): String = name.trim().lowercase().replace(Regex("\\s+"), " ")
+}
+
+/** Names the AI found in this save, main entity first, without "unknown". */
+fun SaveEntity.foundEntityNames(): List<String> {
+    val names = mutableListOf<String>()
+    val primary = entityName.trim()
+    if (primary.isNotEmpty() && !primary.equals("unknown", ignoreCase = true)) names += primary
+    entities.split('\n').forEach { raw ->
+        val name = raw.trim()
+        if (
+            name.isNotEmpty() &&
+            !name.equals("unknown", ignoreCase = true) &&
+            names.none { it.equals(name, ignoreCase = true) }
+        ) {
+            names += name
+        }
+    }
+    return names
+}
 
 /** Local images attached to this save (shared images), cover first. */
 val SaveEntity.images: List<String>

@@ -12,6 +12,7 @@ import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.stash.app.data.ai.AnalysisScheduler
+import com.stash.app.data.entities.EntityLookupScheduler
 import com.stash.app.data.fetch.ContentFetchScheduler
 import com.stash.app.data.share.PendingNotices
 import com.stash.app.ui.AiSettingsViewModel
@@ -38,11 +39,15 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             val app = application as StashApplication
             app.repository.backfillAspectRatios()
+            app.repository.ensureEntitiesForAnalyzedSaves()
             if (app.repository.hasPendingContentWork()) {
                 ContentFetchScheduler.schedule(this@MainActivity)
             }
             if (app.aiSettings.current().geminiKey.isNotBlank() && app.repository.hasPendingAnalysis()) {
                 AnalysisScheduler.schedule(this@MainActivity)
+            }
+            if (app.repository.hasPendingEntityLookups()) {
+                EntityLookupScheduler.schedule(this@MainActivity)
             }
         }
         setContent {

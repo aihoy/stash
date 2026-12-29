@@ -10,6 +10,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.stash.app.StashApplication
 import com.stash.app.data.StashRepository
 import com.stash.app.data.db.CollectionEntity
+import com.stash.app.data.db.EntityEntity
 import com.stash.app.data.db.SaveEntity
 import com.stash.app.ui.model.LibraryCollection
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -18,19 +19,34 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 class StashViewModel(private val repository: StashRepository) : ViewModel() {
-    val saves: StateFlow<List<SaveEntity>> = repository.saves
+    private val allSaves: StateFlow<List<SaveEntity>> = repository.saves
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** Active saves shown in Saves, Library and collections. */
+    val saves: StateFlow<List<SaveEntity>> = allSaves
+        .map { list -> list.filterNot { it.archived } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** Archived saves, only shown in Settings → Archive. */
+    val archivedSaves: StateFlow<List<SaveEntity>> = allSaves
+        .map { list -> list.filter { it.archived } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val collections: StateFlow<List<CollectionEntity>> = repository.collections
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    val entities: StateFlow<List<EntityEntity>> = repository.entities
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
     val library: StateFlow<List<LibraryCollection>> = combine(repository.collections, repository.saves) { collections, saves ->
+        val activeSaves = saves.filterNot { it.archived }
         collections.map { collection ->
-            val items = saves.filter { it.collectionId == collection.id }
+            val items = activeSaves.filter { it.collectionId == collection.id }
             LibraryCollection(
                 id = collection.id,
                 name = collection.name,
@@ -95,6 +111,33 @@ class StashViewModel(private val repository: StashRepository) : ViewModel() {
 
     fun deleteSaves(saveIds: List<String>) {
         viewModelScope.launch { repository.deleteSaves(saveIds) }
+    }
+
+    fun pickEntityCandidate(entityKey: String, candidateId: String) {
+        viewModelScope.launch {
+            if (!repository.pickEntityCandidate(entityKey, candidateId)) {
+                _messages.tryEmit("Couldn't load those details. Check your connection and try again.")
+            }
+        }
+    }
+
+    fun retryEntityLookup(entityKey: String) {
+        viewModelScope.launch { repository.retryEntityLookup(entityKey) }
+    }
+
+    fun reanalyzeSave(saveId: String) {
+        viewModelScope.launch {
+            repository.reanalyzeSave(saveId)
+            _messages.tryEmit("Reanalyzing…")
+        }
+    }
+
+    fun archiveSave(saveId: String) {
+        viewModelScope.launch { repository.setArchived(saveId, true) }
+    }
+
+    fun restoreSave(saveId: String) {
+        viewModelScope.launch { repository.setArchived(saveId, false) }
     }
 
     companion object {

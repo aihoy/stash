@@ -5,12 +5,14 @@ import com.stash.app.data.StashRepository
 import com.stash.app.data.ai.Analyzer
 import com.stash.app.data.db.StashDatabase
 import com.stash.app.data.settings.AiSettingsStore
+import com.stash.app.data.settings.ProviderKeysStore
 import com.stash.app.data.settings.ThemePreferences
 
 class StashApplication : Application() {
     val themePreferences: ThemePreferences by lazy { ThemePreferences(this) }
     val aiSettings: AiSettingsStore by lazy { AiSettingsStore(this) }
+    val providerKeys: ProviderKeysStore by lazy { ProviderKeysStore(this) }
     val database: StashDatabase by lazy { StashDatabase.create(this) }
-    val repository: StashRepository by lazy { StashRepository(this, database) }
+    val repository: StashRepository by lazy { StashRepository(this, database, providerKeys) }
     val analyzer: Analyzer by lazy { Analyzer() }
 }

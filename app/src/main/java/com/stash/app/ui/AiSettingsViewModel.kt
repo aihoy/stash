@@ -12,7 +12,12 @@ import com.stash.app.data.StashRepository
 import com.stash.app.data.ai.AnalysisScheduler
 import com.stash.app.data.ai.GeminiClient
 import com.stash.app.data.ai.KeyTestResult
+import com.stash.app.data.db.EntityProvider
+import com.stash.app.data.entities.EntityLookupScheduler
+import com.stash.app.data.entities.RawgClient
+import com.stash.app.data.entities.TmdbClient
 import com.stash.app.data.settings.AiSettingsStore
+import com.stash.app.data.settings.ProviderKeysStore
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,20 +32,36 @@ data class AiSettingsUiState(
     val testing: Boolean = false,
     val testMessage: String? = null,
     val testOk: Boolean = false,
+    val tmdbKey: String = "",
+    val tmdbTesting: Boolean = false,
+    val tmdbMessage: String? = null,
+    val tmdbOk: Boolean = false,
+    val rawgKey: String = "",
+    val rawgTesting: Boolean = false,
+    val rawgMessage: String? = null,
+    val rawgOk: Boolean = false,
 )
 
 class AiSettingsViewModel(
     private val store: AiSettingsStore,
+    private val providerKeys: ProviderKeysStore,
     private val appContext: Context,
     private val repository: StashRepository,
 ) : ViewModel() {
     private val client = GeminiClient()
     private val _state = MutableStateFlow(
-        AiSettingsUiState(apiKey = store.geminiKey(), model = store.modelName()),
+        AiSettingsUiState(
+            apiKey = store.geminiKey(),
+            model = store.modelName(),
+            tmdbKey = providerKeys.tmdbKey(),
+            rawgKey = providerKeys.rawgKey(),
+        ),
     )
     val state: StateFlow<AiSettingsUiState> = _state.asStateFlow()
     private var keySaveJob: Job? = null
     private var modelSaveJob: Job? = null
+    private var tmdbSaveJob: Job? = null
+    private var rawgSaveJob: Job? = null
 
     fun onKeyChange(value: String) {
         _state.update { it.copy(apiKey = value, testMessage = null, testOk = false) }
@@ -91,11 +112,80 @@ class AiSettingsViewModel(
         }
     }
 
+    fun onTmdbKeyChange(value: String) {
+        _state.update { it.copy(tmdbKey = value, tmdbMessage = null, tmdbOk = false) }
+        tmdbSaveJob?.cancel()
+        tmdbSaveJob = viewModelScope.launch {
+            delay(600)
+            providerKeys.setTmdbKey(value)
+            if (value.isNotBlank()) retryEntitiesFor(EntityProvider.TMDB)
+        }
+    }
+
+    fun testTmdbKey() {
+        val key = _state.value.tmdbKey.trim()
+        if (key.isEmpty()) {
+            _state.update { it.copy(tmdbMessage = "Paste your TMDB key first.", tmdbOk = false) }
+            return
+        }
+        tmdbSaveJob?.cancel()
+        providerKeys.setTmdbKey(key)
+        _state.update { it.copy(tmdbTesting = true, tmdbMessage = null, tmdbOk = false) }
+        viewModelScope.launch {
+            when (val result = TmdbClient.testKey(key)) {
+                KeyTestResult.Success -> {
+                    _state.update { it.copy(tmdbTesting = false, tmdbMessage = "Key works with TMDB", tmdbOk = true) }
+                    retryEntitiesFor(EntityProvider.TMDB)
+                }
+                is KeyTestResult.Failure -> {
+                    _state.update { it.copy(tmdbTesting = false, tmdbMessage = result.message, tmdbOk = false) }
+                }
+            }
+        }
+    }
+
+    fun onRawgKeyChange(value: String) {
+        _state.update { it.copy(rawgKey = value, rawgMessage = null, rawgOk = false) }
+        rawgSaveJob?.cancel()
+        rawgSaveJob = viewModelScope.launch {
+            delay(600)
+            providerKeys.setRawgKey(value)
+            if (value.isNotBlank()) retryEntitiesFor(EntityProvider.RAWG)
+        }
+    }
+
+    fun testRawgKey() {
+        val key = _state.value.rawgKey.trim()
+        if (key.isEmpty()) {
+            _state.update { it.copy(rawgMessage = "Paste your RAWG key first.", rawgOk = false) }
+            return
+        }
+        rawgSaveJob?.cancel()
+        providerKeys.setRawgKey(key)
+        _state.update { it.copy(rawgTesting = true, rawgMessage = null, rawgOk = false) }
+        viewModelScope.launch {
+            when (val result = RawgClient.testKey(key)) {
+                KeyTestResult.Success -> {
+                    _state.update { it.copy(rawgTesting = false, rawgMessage = "Key works with RAWG", rawgOk = true) }
+                    retryEntitiesFor(EntityProvider.RAWG)
+                }
+                is KeyTestResult.Failure -> {
+                    _state.update { it.copy(rawgTesting = false, rawgMessage = result.message, rawgOk = false) }
+                }
+            }
+        }
+    }
+
+    private suspend fun retryEntitiesFor(provider: String) {
+        repository.resetEntitiesForProvider(provider)
+        EntityLookupScheduler.schedule(appContext)
+    }
+
     companion object {
         val Factory: ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 val app = this[APPLICATION_KEY] as StashApplication
-                AiSettingsViewModel(app.aiSettings, app.applicationContext, app.repository)
+                AiSettingsViewModel(app.aiSettings, app.providerKeys, app.applicationContext, app.repository)
             }
         }
     }

@@ -35,17 +35,27 @@ import com.stash.app.data.settings.ThemeBackground
 import com.stash.app.data.settings.ThemeSettings
 import com.stash.app.ui.components.StashDock
 import com.stash.app.ui.navigation.TopLevelDestination
+import com.stash.app.ui.screens.ArchiveScreen
 import com.stash.app.ui.screens.CollectionScreen
+import com.stash.app.ui.screens.EntityPageScreen
 import com.stash.app.ui.screens.HomeScreen
+import com.stash.app.ui.screens.SaveDetailScreen
 import com.stash.app.ui.screens.SettingsScreen
 import com.stash.app.ui.screens.ViewerScreen
 
 private const val COLLECTION_ROUTE = "collection/{collectionId}"
-private const val VIEWER_ROUTE = "viewer/{saveId}"
+private const val VIEWER_ROUTE = "viewer/{saveId}?page={page}"
+private const val SAVE_ROUTE = "save/{saveId}"
+private const val ENTITY_ROUTE = "entity/{entityKey}"
+private const val ARCHIVE_ROUTE = "archive"
 
 private fun collectionRoute(id: String): String = "collection/${Uri.encode(id)}"
 
-private fun viewerRoute(id: String): String = "viewer/${Uri.encode(id)}"
+private fun viewerRoute(id: String, page: Int = 0): String = "viewer/${Uri.encode(id)}?page=$page"
+
+private fun saveRoute(id: String): String = "save/${Uri.encode(id)}"
+
+private fun entityRoute(key: String): String = "entity/${Uri.encode(key)}"
 
 @Composable
 fun StashApp(
@@ -61,14 +71,14 @@ fun StashApp(
     val currentDestination = TopLevelDestination.entries.firstOrNull { it.route == currentRoute }
 
     val saves by viewModel.saves.collectAsStateWithLifecycle()
+    val archivedSaves by viewModel.archivedSaves.collectAsStateWithLifecycle()
     val collections by viewModel.collections.collectAsStateWithLifecycle()
     val library by viewModel.library.collectAsStateWithLifecycle()
+    val entities by viewModel.entities.collectAsStateWithLifecycle()
 
     val openSave: (SaveEntity) -> Unit = { save ->
-        if (save.images.isNotEmpty()) {
-            navController.navigate(viewerRoute(save.id)) {
-                launchSingleTop = true
-            }
+        navController.navigate(saveRoute(save.id)) {
+            launchSingleTop = true
         }
     }
 
@@ -127,6 +137,20 @@ fun StashApp(
                     onBackgroundSelected = onBackgroundSelected,
                     onAccentSelected = onAccentSelected,
                     aiViewModel = aiViewModel,
+                    archivedCount = archivedSaves.size,
+                    onOpenArchive = {
+                        navController.navigate(ARCHIVE_ROUTE) {
+                            launchSingleTop = true
+                        }
+                    },
+                )
+            }
+            composable(ARCHIVE_ROUTE) {
+                ArchiveScreen(
+                    archivedSaves = archivedSaves,
+                    onBack = { navController.popBackStack() },
+                    onRestore = viewModel::restoreSave,
+                    onDelete = { id -> viewModel.deleteSaves(listOf(id)) },
                 )
             }
             composable(
@@ -146,14 +170,75 @@ fun StashApp(
                 )
             }
             composable(
-                route = VIEWER_ROUTE,
+                route = SAVE_ROUTE,
                 arguments = listOf(navArgument("saveId") { type = NavType.StringType }),
             ) { entry ->
                 val saveId = entry.arguments?.getString("saveId").orEmpty()
+                SaveDetailScreen(
+                    saveId = saveId,
+                    saves = saves,
+                    collections = collections,
+                    entities = entities,
+                    onBack = { navController.popBackStack() },
+                    onOpenEntity = { key ->
+                        navController.navigate(entityRoute(key)) {
+                            launchSingleTop = true
+                        }
+                    },
+                    onOpenViewer = { save, page ->
+                        navController.navigate(viewerRoute(save.id, page)) {
+                            launchSingleTop = true
+                        }
+                    },
+                    onReanalyze = viewModel::reanalyzeSave,
+                    onArchive = { id ->
+                        viewModel.archiveSave(id)
+                        navController.popBackStack()
+                    },
+                    onDelete = { id ->
+                        viewModel.deleteSaves(listOf(id))
+                        navController.popBackStack()
+                    },
+                    onUpdateSave = viewModel::updateSave,
+                    onMoveSave = { id, collectionId -> viewModel.moveSaves(listOf(id), collectionId) },
+                )
+            }
+            composable(
+                route = ENTITY_ROUTE,
+                arguments = listOf(navArgument("entityKey") { type = NavType.StringType }),
+            ) { entry ->
+                val entityKey = entry.arguments?.getString("entityKey").orEmpty()
+                EntityPageScreen(
+                    entityKey = entityKey,
+                    saves = saves,
+                    entities = entities,
+                    onBack = { navController.popBackStack() },
+                    onOpenSave = { save ->
+                        navController.navigate(saveRoute(save.id)) {
+                            launchSingleTop = true
+                        }
+                    },
+                    onPickCandidate = viewModel::pickEntityCandidate,
+                    onRetry = viewModel::retryEntityLookup,
+                )
+            }
+            composable(
+                route = VIEWER_ROUTE,
+                arguments = listOf(
+                    navArgument("saveId") { type = NavType.StringType },
+                    navArgument("page") {
+                        type = NavType.IntType
+                        defaultValue = 0
+                    },
+                ),
+            ) { entry ->
+                val saveId = entry.arguments?.getString("saveId").orEmpty()
+                val page = entry.arguments?.getInt("page") ?: 0
                 ViewerScreen(
                     saveId = saveId,
                     saves = saves,
                     onBack = { navController.popBackStack() },
+                    initialPage = page,
                 )
             }
         }

@@ -110,6 +110,33 @@ interface SaveDao {
     @Query("UPDATE saves SET status = :status WHERE id = :id")
     suspend fun updateStatus(id: String, status: String)
 
+    @Query("UPDATE saves SET archived = :archived WHERE id = :id")
+    suspend fun setArchived(id: String, archived: Boolean)
+
     @Query("DELETE FROM saves WHERE id IN (:saveIds)")
     suspend fun deleteByIds(saveIds: List<String>)
+}
+
+@Dao
+interface EntityDao {
+    @Query("SELECT * FROM entities")
+    fun observeAll(): Flow<List<EntityEntity>>
+
+    @Query("SELECT * FROM entities")
+    suspend fun getAll(): List<EntityEntity>
+
+    @Query("SELECT * FROM entities WHERE entityKey = :key")
+    suspend fun getByKey(key: String): EntityEntity?
+
+    @Query("SELECT * FROM entities WHERE status = :status ORDER BY updatedAt ASC")
+    suspend fun getByStatus(status: String): List<EntityEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: EntityEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entities: List<EntityEntity>)
+
+    @Query("DELETE FROM entities WHERE entityKey = :key")
+    suspend fun deleteByKey(key: String)
 }

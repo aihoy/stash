@@ -39,9 +39,12 @@ fun ViewerScreen(
     saves: List<SaveEntity>,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    initialPage: Int = 0,
 ) {
     val save = saves.firstOrNull { it.id == saveId }
-    val images = save?.images.orEmpty()
+    val images = save?.let { entity ->
+        entity.images.ifEmpty { listOfNotNull(entity.thumbnailPath).filter { it.isNotBlank() } }
+    }.orEmpty()
 
     Box(
         modifier = modifier
@@ -56,7 +59,10 @@ fun ViewerScreen(
                 modifier = Modifier.align(Alignment.Center),
             )
         } else {
-            val pagerState = rememberPagerState(pageCount = { images.size })
+            val pagerState = rememberPagerState(
+                initialPage = initialPage.coerceIn(0, (images.size - 1).coerceAtLeast(0)),
+                pageCount = { images.size },
+            )
             HorizontalPager(
                 state = pagerState,
                 modifier = Modifier.fillMaxSize(),

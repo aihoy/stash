@@ -19,12 +19,15 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -57,6 +60,8 @@ fun SettingsScreen(
     onBackgroundSelected: (ThemeBackground) -> Unit,
     onAccentSelected: (AccentColor) -> Unit,
     aiViewModel: AiSettingsViewModel,
+    archivedCount: Int,
+    onOpenArchive: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val aiState by aiViewModel.state.collectAsStateWithLifecycle()
@@ -210,7 +215,159 @@ fun SettingsScreen(
                 }
             }
         }
+
+        Spacer(Modifier.height(32.dp))
+        Text(
+            text = "OFFICIAL COVERS",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            letterSpacing = 1.4.sp,
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "Anime, manga and manhwa use AniList; software uses GitHub. Those need no key.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(10.dp))
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp),
+            ) {
+                ProviderKeyFields(
+                    title = "TMDB API key",
+                    note = "For films and series. Free key from themoviedb.org. Encrypted with Android Keystore on this device. Never logged.",
+                    value = aiState.tmdbKey,
+                    testing = aiState.tmdbTesting,
+                    message = aiState.tmdbMessage,
+                    messageOk = aiState.tmdbOk,
+                    onValueChange = aiViewModel::onTmdbKeyChange,
+                    onTest = aiViewModel::testTmdbKey,
+                )
+                Spacer(Modifier.height(24.dp))
+                ProviderKeyFields(
+                    title = "RAWG API key",
+                    note = "For games. Free key from rawg.io. Encrypted with Android Keystore on this device. Never logged.",
+                    value = aiState.rawgKey,
+                    testing = aiState.rawgTesting,
+                    message = aiState.rawgMessage,
+                    messageOk = aiState.rawgOk,
+                    onValueChange = aiViewModel::onRawgKeyChange,
+                    onTest = aiViewModel::testRawgKey,
+                )
+            }
         }
+
+        Spacer(Modifier.height(32.dp))
+        Text(
+            text = "ARCHIVE",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            letterSpacing = 1.4.sp,
+        )
+        Spacer(Modifier.height(10.dp))
+        Surface(
+            onClick = onOpenArchive,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Archive,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(24.dp),
+                )
+                Spacer(Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Archived saves",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = if (archivedCount == 1) "1 archived save" else "$archivedCount archived saves",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+        }
+        }
+    }
+}
+
+@Suppress("DEPRECATION")
+@Composable
+private fun ProviderKeyFields(
+    title: String,
+    note: String,
+    value: String,
+    testing: Boolean,
+    message: String?,
+    messageOk: Boolean,
+    onValueChange: (String) -> Unit,
+    onTest: () -> Unit,
+) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.titleMedium,
+        color = MaterialTheme.colorScheme.onSurface,
+    )
+    Spacer(Modifier.height(10.dp))
+    StashTextField(
+        value = value,
+        onValueChange = onValueChange,
+        placeholder = "Paste your API key",
+        label = title,
+        visualTransformation = PasswordVisualTransformation(),
+    )
+    Spacer(Modifier.height(8.dp))
+    Text(
+        text = note,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Spacer(Modifier.height(16.dp))
+    Button(
+        onClick = onTest,
+        enabled = value.isNotBlank() && !testing,
+        shape = RoundedCornerShape(50),
+        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 10.dp),
+    ) {
+        Text(
+            text = if (testing) "Testing…" else "Test key",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
+    if (message != null) {
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (messageOk) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+        )
     }
 }
 

@@ -4,16 +4,29 @@ import android.content.Context
 import android.net.Uri
 import androidx.room.withTransaction
 import com.stash.app.data.ai.AiAnalysis
+import com.stash.app.data.ai.AnalysisScheduler
 import com.stash.app.data.db.CollectionEntity
+import com.stash.app.data.db.EntityEntity
+import com.stash.app.data.db.EntityKeys
+import com.stash.app.data.db.EntityStatus
 import com.stash.app.data.db.SaveEntity
 import com.stash.app.data.db.SaveStatus
 import com.stash.app.data.db.StashDatabase
+import com.stash.app.data.db.foundEntityNames
 import com.stash.app.data.db.images
 import com.stash.app.data.db.media
+import com.stash.app.data.entities.EntityCandidates
+import com.stash.app.data.entities.EntityLookupScheduler
+import com.stash.app.data.entities.EntityResolver
+import com.stash.app.data.entities.LookupOutcome
+import com.stash.app.data.entities.providerForCategory
+import com.stash.app.data.entities.providerLabel
+import com.stash.app.data.entities.providerNeedsKey
 import com.stash.app.data.fetch.ContentFetcher
 import com.stash.app.data.fetch.FetchOutcome
 import com.stash.app.data.fetch.FileDownloader
 import com.stash.app.data.fetch.ImageInfo
+import com.stash.app.data.settings.ProviderKeysStore
 import com.stash.app.data.share.LinkResolver
 import com.stash.app.data.share.PendingNotices
 import com.stash.app.data.share.ShareLinks
@@ -27,16 +40,20 @@ import java.util.UUID
 class StashRepository(
     context: Context,
     private val database: StashDatabase,
+    private val providerKeys: ProviderKeysStore,
 ) {
     private val appContext = context.applicationContext
     private val collectionDao = database.collectionDao()
     private val saveDao = database.saveDao()
+    private val entityDao = database.entityDao()
     private val linkResolver = LinkResolver()
     private val contentFetcher = ContentFetcher(appContext)
     private val fileDownloader = FileDownloader(appContext)
+    private val entityResolver = EntityResolver(providerKeys)
 
     val saves: Flow<List<SaveEntity>> = saveDao.observeAll()
     val collections: Flow<List<CollectionEntity>> = collectionDao.observeAll()
+    val entities: Flow<List<EntityEntity>> = entityDao.observeAll()
 
     suspend fun createCollection(name: String, coverUri: Uri?): String? {
         val coverPath = if (coverUri != null) copyCover(coverUri) ?: return null else null
@@ -110,6 +127,17 @@ class StashRepository(
             deleteOwnedFile(save.thumbnailPath, "thumbnails")
             save.media.forEach { deleteOwnedFile(it, "media") }
         }
+        pruneOrphanEntities()
+    }
+
+    private suspend fun pruneOrphanEntities() {
+        val referenced = saveDao.getAll()
+            .flatMap { it.foundEntityNames() }
+            .map { EntityKeys.of(it) }
+            .toSet()
+        entityDao.getAll()
+            .filter { it.entityKey !in referenced }
+            .forEach { entityDao.deleteByKey(it.entityKey) }
     }
 
     /** Resolves an Instagram `/share/` link to its real post URL. Returns the input for other links. */
@@ -231,6 +259,197 @@ class StashRepository(
             status = SaveStatus.ANALYZED,
         )
         deleteMediaFiles(save)
+        ensureEntitiesForSave(
+            save.copy(
+                type = type,
+                entities = analysis.entities.joinToString("\n"),
+                entityName = analysis.entityName,
+            ),
+        )
+        if (hasPendingEntityLookups()) EntityLookupScheduler.schedule(appContext)
+    }
+
+    /** Creates entity rows for all already-analyzed saves (including saves analyzed before step 7). */
+    suspend fun ensureEntitiesForAnalyzedSaves() {
+        saveDao.getAll()
+            .filter { it.status == SaveStatus.ANALYZED }
+            .forEach { ensureEntitiesForSave(it) }
+    }
+
+    private suspend fun ensureEntitiesForSave(save: SaveEntity) {
+        val names = save.foundEntityNames()
+        if (names.isEmpty()) return
+        val category = save.type.trim().ifBlank { "Other" }
+        val provider = providerForCategory(category)
+        val now = System.currentTimeMillis()
+        for (name in names) {
+            val key = EntityKeys.of(name)
+            if (key.isEmpty()) continue
+            val existing = entityDao.getByKey(key)
+            if (existing == null) {
+                entityDao.upsert(
+                    EntityEntity(
+                        entityKey = key,
+                        name = name,
+                        rawName = name,
+                        category = category,
+                        provider = provider,
+                        status = if (provider.isBlank()) EntityStatus.LOCAL else EntityStatus.PENDING,
+                        updatedAt = now,
+                    ),
+                )
+                continue
+            }
+            val providerChanged = provider != existing.provider &&
+                (provider.isNotBlank() || existing.provider.isNotBlank())
+            if (providerChanged) {
+                entityDao.upsert(
+                    EntityEntity(
+                        entityKey = key,
+                        name = name,
+                        rawName = existing.rawName.ifBlank { name },
+                        category = category,
+                        provider = provider,
+                        status = if (provider.isBlank()) EntityStatus.LOCAL else EntityStatus.PENDING,
+                        updatedAt = now,
+                    ),
+                )
+            } else if (existing.category != category) {
+                entityDao.upsert(existing.copy(category = category, updatedAt = now))
+            }
+        }
+    }
+
+    suspend fun hasPendingEntityLookups(): Boolean =
+        entityDao.getByStatus(EntityStatus.PENDING).isNotEmpty()
+
+    /**
+     * Looks up official info for pending entities. Returns true when a temporary failure
+     * means the queue should be retried later with backoff.
+     */
+    suspend fun lookupPendingEntities(): Boolean {
+        val pending = entityDao.getByStatus(EntityStatus.PENDING)
+        for (entity in pending) {
+            val provider = entity.provider.ifBlank { providerForCategory(entity.category) }
+            if (provider.isBlank()) {
+                entityDao.upsert(
+                    entity.copy(provider = "", status = EntityStatus.LOCAL, updatedAt = System.currentTimeMillis()),
+                )
+                continue
+            }
+            if (providerNeedsKey(provider) && providerKeys.keyFor(provider).isBlank()) {
+                entityDao.upsert(
+                    entity.copy(
+                        provider = provider,
+                        status = EntityStatus.NEEDS_KEY,
+                        statusMessage = "Add your ${providerLabel(provider)} API key in Settings.",
+                        updatedAt = System.currentTimeMillis(),
+                    ),
+                )
+                continue
+            }
+            when (val outcome = entityResolver.lookup(entity.copy(provider = provider))) {
+                is LookupOutcome.Resolved -> entityDao.upsert(entity.resolvedWith(outcome, provider))
+                is LookupOutcome.Ambiguous -> entityDao.upsert(
+                    entity.copy(
+                        provider = provider,
+                        status = EntityStatus.PICK,
+                        statusMessage = "",
+                        candidatesJson = EntityCandidates.toJson(outcome.candidates),
+                        updatedAt = System.currentTimeMillis(),
+                    ),
+                )
+                LookupOutcome.NotFound -> entityDao.upsert(
+                    entity.copy(
+                        provider = provider,
+                        status = EntityStatus.NOT_FOUND,
+                        statusMessage = "",
+                        candidatesJson = "[]",
+                        updatedAt = System.currentTimeMillis(),
+                    ),
+                )
+                is LookupOutcome.NeedsKey -> entityDao.upsert(
+                    entity.copy(
+                        provider = provider,
+                        status = EntityStatus.NEEDS_KEY,
+                        statusMessage = outcome.message,
+                        updatedAt = System.currentTimeMillis(),
+                    ),
+                )
+                LookupOutcome.Retry -> return true
+            }
+        }
+        return false
+    }
+
+    private fun EntityEntity.resolvedWith(outcome: LookupOutcome.Resolved, provider: String): EntityEntity {
+        val details = outcome.details
+        return copy(
+            provider = provider,
+            providerId = details.providerId,
+            name = details.name.ifBlank { name },
+            coverUrl = details.coverUrl,
+            year = details.year,
+            genres = details.genres,
+            synopsis = details.synopsis,
+            score = details.score,
+            link = details.link,
+            status = EntityStatus.RESOLVED,
+            statusMessage = "",
+            candidatesJson = "[]",
+            updatedAt = System.currentTimeMillis(),
+        )
+    }
+
+    /** Applies the user's pick from an uncertain match. Returns false when details couldn't load. */
+    suspend fun pickEntityCandidate(entityKey: String, candidateId: String): Boolean {
+        val entity = entityDao.getByKey(entityKey) ?: return false
+        val candidate = EntityCandidates.fromJson(entity.candidatesJson).firstOrNull { it.id == candidateId }
+            ?: return false
+        val outcome = entityResolver.resolveCandidate(entity, candidate)
+        return when (outcome) {
+            is LookupOutcome.Resolved -> {
+                entityDao.upsert(entity.resolvedWith(outcome, entity.provider))
+                true
+            }
+            else -> false
+        }
+    }
+
+    /** Puts an entity back in the lookup queue (used after adding a key or from the entity page). */
+    suspend fun retryEntityLookup(entityKey: String): Boolean {
+        val entity = entityDao.getByKey(entityKey) ?: return false
+        if (entity.status == EntityStatus.RESOLVED) return false
+        val provider = providerForCategory(entity.category)
+        if (provider.isBlank()) return false
+        entityDao.upsert(
+            entity.copy(
+                provider = provider,
+                status = EntityStatus.PENDING,
+                statusMessage = "",
+                candidatesJson = "[]",
+                updatedAt = System.currentTimeMillis(),
+            ),
+        )
+        EntityLookupScheduler.schedule(appContext)
+        return true
+    }
+
+    /** Retry entities that were waiting for this provider's key after the key changes. */
+    suspend fun resetEntitiesForProvider(provider: String) {
+        val waiting = entityDao.getAll().filter {
+            it.provider == provider && it.status == EntityStatus.NEEDS_KEY
+        }
+        waiting.forEach { entity ->
+            entityDao.upsert(
+                entity.copy(
+                    status = EntityStatus.PENDING,
+                    statusMessage = "",
+                    candidatesJson = "[]",
+                    updatedAt = System.currentTimeMillis(),
+                ),
+            )
+        }
     }
 
     suspend fun markAnalysisFailed(id: String, message: String) {
@@ -251,6 +470,18 @@ class StashRepository(
     suspend fun retryFailedAnalyses() {
         saveDao.resetFailedAnalyses(SaveStatus.FETCHED, SaveStatus.ANALYSIS_FAILED)
         saveDao.clearStatusMessage(SaveStatus.FETCHED)
+    }
+
+    /** Puts a save back in the AI queue. The worker waits if no Gemini key is set. */
+    suspend fun reanalyzeSave(id: String) {
+        val save = saveDao.getByIds(listOf(id)).firstOrNull() ?: return
+        saveDao.updateStatusWithMessage(save.id, SaveStatus.FETCHED, "")
+        AnalysisScheduler.schedule(appContext)
+    }
+
+    /** Hides a save from Saves and Library, or restores it. */
+    suspend fun setArchived(id: String, archived: Boolean) {
+        saveDao.setArchived(id, archived)
     }
 
     suspend fun existingTypeTags(): List<String> = saveDao.getAll()
