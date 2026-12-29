@@ -23,7 +23,7 @@ Requires Android 8.0 (API 26) or newer. The APK is self-signed, so Android will 
 - Save detail actions for reanalyze, favourite, copy title/link, tags, collections, and sharing
 - Manual entity correction, duplicate merging, and external links on entity pages
 - Custom type tags that are suggested to the AI for future analyses
-- Archive and Trash with restore, permanent delete, and automatic cleanup
+- Archive and Trash with restore, permanent delete, bulk Delete all, and automatic cleanup
 - Storage breakdown, unused-file cleanup, Wi-Fi-only video downloads, and auto-delete for old videos
 - Notification controls, grouped analysis notifications, and failed-job retries
 - Queue center for pending and failed background jobs

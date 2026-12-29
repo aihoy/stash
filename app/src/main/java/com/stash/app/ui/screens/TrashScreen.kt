@@ -64,6 +64,7 @@ fun TrashScreen(
     val trashed by viewModel.trashedSaves.collectAsStateWithLifecycle()
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
     var pendingDelete by remember { mutableStateOf<String?>(null) }
+    var pendingDeleteAll by remember { mutableStateOf(false) }
     val dateFormat = remember { SimpleDateFormat("MMM d, yyyy", Locale.US) }
 
     Column(
@@ -101,6 +102,31 @@ fun TrashScreen(
                 color = MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier.weight(1f),
             )
+            if (trashed.isNotEmpty()) {
+                Surface(
+                    onClick = { pendingDeleteAll = true },
+                    shape = RoundedCornerShape(StashRadius.pill),
+                    color = MaterialTheme.colorScheme.error.copy(alpha = 0.16f),
+                    contentColor = MaterialTheme.colorScheme.error,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteForever,
+                            contentDescription = null,
+                            modifier = Modifier.size(17.dp),
+                        )
+                        Text(
+                            text = "Delete all",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
         }
 
         if (trashed.isEmpty()) {
@@ -250,6 +276,62 @@ fun TrashScreen(
                 }
             }
         }
+    }
+
+    if (pendingDeleteAll) {
+        val count = trashed.size
+        AlertDialog(
+            onDismissRequest = { pendingDeleteAll = false },
+            shape = RoundedCornerShape(StashRadius.sheet),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = {
+                Text(
+                    text = if (count == 1) "Delete this save forever?" else "Delete all $count saves forever?",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            },
+            text = {
+                Text(
+                    text = if (count == 1) {
+                        "This permanently removes the save, its images and its downloaded videos. It cannot be undone."
+                    } else {
+                        "This permanently removes all $count saves in Trash, their images and their downloaded videos. It cannot be undone."
+                    },
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingDeleteAll = false
+                        val ids = trashed.map { it.id }
+                        if (ids.isNotEmpty()) {
+                            viewModel.deleteTrashedSavesForever(ids)
+                        }
+                    },
+                    shape = RoundedCornerShape(StashRadius.pill),
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                ) {
+                    Text(
+                        text = if (count == 1) "Delete forever" else "Delete all",
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingDeleteAll = false },
+                    shape = RoundedCornerShape(StashRadius.pill),
+                ) {
+                    Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            },
+        )
     }
 
     val deleteId = pendingDelete
