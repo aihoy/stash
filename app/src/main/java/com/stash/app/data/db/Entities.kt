@@ -51,6 +51,8 @@ data class CollectionEntity(
     val coverPath: String? = null,
     val pinned: Boolean = false,
     val createdAt: Long,
+    /** Favourite collections are shown first in pickers. */
+    val favourite: Boolean = false,
 )
 
 @Entity(
@@ -105,6 +107,12 @@ data class SaveEntity(
     val needsThumbnailFetch: Boolean = false,
     /** Archived saves are hidden from Saves and Library until restored. */
     val archived: Boolean = false,
+    /** Starred saves shown in the Favourites filter. */
+    val favourite: Boolean = false,
+    /** True after the user manually edited this save's entities; AI reanalysis keeps them. */
+    val entitiesEdited: Boolean = false,
+    /** 0 = active; otherwise the time the save was moved to Trash. */
+    val trashedAt: Long = 0L,
 )
 
 /** Official cover/info for one thing found in my saves. Keyed by the normalized AI name. */

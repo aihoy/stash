@@ -1,13 +1,15 @@
-package com.stash.app.ui.screens
+﻿package com.stash.app.ui.screens
 
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,19 +25,23 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -51,18 +57,23 @@ import androidx.compose.ui.unit.dp
 import com.stash.app.ui.components.EmptyState
 import com.stash.app.ui.components.ThumbnailImage
 import com.stash.app.ui.model.LibraryCollection
+import com.stash.app.ui.theme.StashRadius
+import com.stash.app.ui.theme.StashSpacing
+import com.stash.app.ui.theme.pressScale
 
 private const val NEW_COVER_TARGET = "__new_collection__"
 
 @Composable
 fun LibraryTab(
     library: List<LibraryCollection>,
+    scrollToTopTick: Int,
     onOpenCollection: (String) -> Unit,
     onCreateCollection: (String, Uri?) -> Unit,
     onRenameCollection: (String, String) -> Unit,
     onSetCollectionCover: (String, Uri) -> Unit,
     onRemoveCollectionCover: (String) -> Unit,
     onSetCollectionPinned: (String, Boolean) -> Unit,
+    onSetCollectionFavourite: (String, Boolean) -> Unit,
     onDeleteCollection: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -73,6 +84,12 @@ fun LibraryTab(
     var newName by rememberSaveable { mutableStateOf("") }
     var newCoverUri by rememberSaveable { mutableStateOf<Uri?>(null) }
     var coverTarget by rememberSaveable { mutableStateOf<String?>(null) }
+    val gridState = rememberLazyGridState()
+    LaunchedEffect(scrollToTopTick) {
+        if (scrollToTopTick > 0 && gridState.firstVisibleItemIndex > 0) {
+            gridState.animateScrollToItem(0)
+        }
+    }
 
     val coverPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         val target = coverTarget
@@ -94,7 +111,7 @@ fun LibraryTab(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 10.dp),
+                .padding(horizontal = StashSpacing.lg, vertical = StashSpacing.sm),
         ) {
             Button(
                 onClick = {
@@ -102,8 +119,8 @@ fun LibraryTab(
                     newCoverUri = null
                     showCreateDialog = true
                 },
-                shape = RoundedCornerShape(50),
-                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+                shape = RoundedCornerShape(StashRadius.pill),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 11.dp),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Add,
@@ -129,12 +146,18 @@ fun LibraryTab(
         } else {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(2),
+                state = gridState,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-                contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 118.dp),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalArrangement = Arrangement.spacedBy(24.dp),
+                contentPadding = PaddingValues(
+                    start = StashSpacing.lg,
+                    end = StashSpacing.lg,
+                    top = StashSpacing.xs,
+                    bottom = 120.dp,
+                ),
+                horizontalArrangement = Arrangement.spacedBy(StashSpacing.md),
+                verticalArrangement = Arrangement.spacedBy(28.dp),
             ) {
                 items(library, key = { it.id }) { item ->
                     FolderCard(
@@ -168,6 +191,10 @@ fun LibraryTab(
             onTogglePin = {
                 menuCollectionId = null
                 onSetCollectionPinned(menuCollection.id, !menuCollection.pinned)
+            },
+            onToggleFavourite = {
+                menuCollectionId = null
+                onSetCollectionFavourite(menuCollection.id, !menuCollection.favourite)
             },
             onDelete = {
                 menuCollectionId = null
@@ -225,11 +252,15 @@ private fun FolderCard(
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .pressScale(interactionSource)
+            .clip(RoundedCornerShape(StashRadius.card))
             .combinedClickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
                 onClick = onClick,
                 onLongClickLabel = "Collection options",
                 onLongClick = {
@@ -239,18 +270,26 @@ private fun FolderCard(
             ),
     ) {
         FolderArtwork(item = item)
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(StashSpacing.sm))
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 4.dp),
+                .padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             if (item.pinned) {
                 Icon(
                     imageVector = Icons.Rounded.PushPin,
                     contentDescription = "Pinned",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(15.dp),
+                )
+            }
+            if (item.favourite) {
+                Icon(
+                    imageVector = Icons.Rounded.Star,
+                    contentDescription = "Favourite",
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(15.dp),
                 )
@@ -264,14 +303,14 @@ private fun FolderCard(
                 modifier = Modifier.weight(1f),
             )
         }
-        Spacer(Modifier.height(2.dp))
+        Spacer(Modifier.height(4.dp))
         // The leading thin space keeps the digit from being the first glyph in the
         // text layout, which avoids a glyph-clipping glitch inside clipped layers.
         Text(
             text = "\u2009${item.saveCount} ${if (item.saveCount == 1) "save" else "saves"}",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 4.dp),
+            modifier = Modifier.padding(horizontal = 6.dp),
         )
     }
 }
@@ -289,7 +328,7 @@ private fun FolderArtwork(item: LibraryCollection) {
             modifier = Modifier
                 .matchParentSize()
                 .padding(top = 18.dp)
-                .clip(RoundedCornerShape(24.dp))
+                .clip(RoundedCornerShape(StashRadius.card))
                 .background(colors.surfaceContainer),
         )
         // Folder tab.
@@ -307,7 +346,7 @@ private fun FolderArtwork(item: LibraryCollection) {
             PeekImage(
                 path = item.coverPath,
                 iconSize = 30.dp,
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(StashRadius.media),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 58.dp)
@@ -316,7 +355,7 @@ private fun FolderArtwork(item: LibraryCollection) {
             )
         } else {
             val previews = item.previewPaths
-            val sideShape = RoundedCornerShape(16.dp)
+            val sideShape = RoundedCornerShape(StashRadius.input)
             if (previews.size > 1) {
                 PeekImage(
                     path = previews[1],
@@ -347,7 +386,7 @@ private fun FolderArtwork(item: LibraryCollection) {
                 PeekImage(
                     path = previews[0],
                     iconSize = 30.dp,
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(StashRadius.media),
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(bottom = 60.dp)
@@ -363,13 +402,13 @@ private fun FolderArtwork(item: LibraryCollection) {
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .height(88.dp)
-                .clip(RoundedCornerShape(22.dp))
+                .clip(RoundedCornerShape(StashRadius.card))
                 .background(
                     Brush.verticalGradient(
                         listOf(colors.surfaceContainerHigh, colors.surfaceContainer),
                     ),
                 )
-                .border(1.dp, colors.outline.copy(alpha = 0.35f), RoundedCornerShape(22.dp)),
+                .border(1.dp, colors.outline.copy(alpha = 0.35f), RoundedCornerShape(StashRadius.card)),
             contentAlignment = Alignment.Center,
         ) {
             if (item.coverPath == null && item.previewPaths.isEmpty()) {

@@ -29,10 +29,20 @@ class TitleFixWorker(
                 if (pending.isEmpty()) return Result.success()
                 var retry = false
                 for (save in pending) {
-                    when (val outcome = app.repository.fixPendingTitle(save, settings.geminiKey, settings.modelName)) {
+                    val settings = app.aiSettings.current()
+                    var outcome = app.repository.fixPendingTitle(save, settings.geminiKey, settings.modelName)
+                    if (outcome is TitleOutcome.AuthOrConfigError &&
+                        settings.fallbackModel.isNotBlank() &&
+                        !settings.fallbackModel.equals(settings.modelName, true) &&
+                        (outcome.message.contains("model", true) || outcome.message.contains("not found", true))
+                    ) {
+                        outcome = app.repository.fixPendingTitle(save, settings.geminiKey, settings.fallbackModel)
+                    }
+                    when (outcome) {
                         is TitleOutcome.Success -> Unit
                         is TitleOutcome.AuthOrConfigError -> return Result.success()
                         is TitleOutcome.RateLimited -> {
+                            app.aiSettings.rotateGeminiKey()
                             retry = true
                             break
                         }

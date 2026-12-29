@@ -1,4 +1,4 @@
-package com.stash.app.ui.screens
+﻿package com.stash.app.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
@@ -73,6 +73,11 @@ import com.stash.app.ui.components.EmptyState
 import com.stash.app.ui.components.SaveCard
 import com.stash.app.ui.components.ThumbnailImage
 import com.stash.app.ui.components.sourceLabel
+import com.stash.app.ui.theme.StashMotion
+import com.stash.app.ui.theme.StashRadius
+import com.stash.app.ui.theme.StashSpacing
+import com.stash.app.ui.theme.cardBorder
+import com.stash.app.ui.theme.subtleBorder
 
 @Composable
 fun CollectionScreen(
@@ -185,7 +190,7 @@ fun CollectionScreen(
                 Spacer(Modifier.width(10.dp))
                 Button(
                     onClick = { showAddSheet = true },
-                    shape = RoundedCornerShape(50),
+                    shape = RoundedCornerShape(StashRadius.pill),
                     contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
                 ) {
                     Icon(
@@ -203,13 +208,13 @@ fun CollectionScreen(
             }
         }
 
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(StashSpacing.md))
         if (presentTypes.isNotEmpty()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 18.dp),
+                    .padding(horizontal = StashSpacing.lg),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 FilterPill(
@@ -258,13 +263,13 @@ fun CollectionScreen(
                     columns = StaggeredGridCells.Fixed(2),
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
-                        start = 18.dp,
-                        end = 18.dp,
+                        start = StashSpacing.lg,
+                        end = StashSpacing.lg,
                         top = 4.dp,
                         bottom = if (hasSelection) 104.dp else 24.dp,
                     ),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalItemSpacing = 16.dp,
+                    horizontalArrangement = Arrangement.spacedBy(StashSpacing.md),
+                    verticalItemSpacing = StashSpacing.lg,
                 ) {
                     items(filteredSaves, key = { it.id }) { save ->
                         val isSelected = save.id in selected
@@ -294,10 +299,10 @@ fun CollectionScreen(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(bottom = 12.dp),
-                    shape = RoundedCornerShape(50),
+                    shape = RoundedCornerShape(StashRadius.pill),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
-                    shadowElevation = 12.dp,
+                    border = MaterialTheme.colorScheme.cardBorder,
+                    shadowElevation = 0.dp,
                 ) {
                     Row(
                         modifier = Modifier.padding(8.dp),
@@ -306,7 +311,7 @@ fun CollectionScreen(
                     ) {
                         Button(
                             onClick = { showMoveSheet = true },
-                            shape = RoundedCornerShape(50),
+                            shape = RoundedCornerShape(StashRadius.pill),
                             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
                         ) {
                             Icon(
@@ -323,7 +328,7 @@ fun CollectionScreen(
                         }
                         Surface(
                             onClick = { showDeleteDialog = true },
-                            shape = RoundedCornerShape(50),
+                            shape = RoundedCornerShape(StashRadius.pill),
                             color = MaterialTheme.colorScheme.error.copy(alpha = 0.18f),
                             contentColor = MaterialTheme.colorScheme.error,
                         ) {
@@ -406,6 +411,7 @@ private fun CircleIconButton(
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         contentColor = MaterialTheme.colorScheme.onSurface,
+        border = MaterialTheme.colorScheme.subtleBorder,
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
@@ -425,19 +431,20 @@ private fun FilterPill(
 ) {
     val background by animateColorAsState(
         targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
-        animationSpec = tween(220),
+        animationSpec = StashMotion.standardSpec(),
         label = "filterBackground",
     )
     val content by animateColorAsState(
         targetValue = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-        animationSpec = tween(220),
+        animationSpec = StashMotion.standardSpec(),
         label = "filterContent",
     )
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(50),
+        shape = RoundedCornerShape(StashRadius.pill),
         color = background,
         contentColor = content,
+        border = if (selected) null else MaterialTheme.colorScheme.subtleBorder,
     ) {
         Text(
             text = label,
@@ -468,7 +475,7 @@ private fun AddSavesSheet(
             initialValue = SheetValue.Hidden,
             enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
         ),
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        shape = RoundedCornerShape(topStart = StashRadius.sheet, topEnd = StashRadius.sheet),
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
         contentColor = MaterialTheme.colorScheme.onSurface,
         dragHandle = { BottomSheetDefaults.DragHandle(color = MaterialTheme.colorScheme.outline) },
@@ -476,7 +483,7 @@ private fun AddSavesSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 20.dp, end = 20.dp, bottom = 22.dp),
+                .padding(start = StashSpacing.lg, end = StashSpacing.lg, bottom = 28.dp),
         ) {
             Text(
                 text = "Add saves",
@@ -489,7 +496,7 @@ private fun AddSavesSheet(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(StashSpacing.md))
             if (candidates.isEmpty()) {
                 Text(
                     text = if (saves.isEmpty()) "There are no saves yet." else "Every save is already in this collection.",
@@ -502,7 +509,7 @@ private fun AddSavesSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 420.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(StashSpacing.xs),
                 ) {
                     items(candidates, key = { it.id }) { save ->
                         val isPicked = save.id in picked
@@ -512,7 +519,7 @@ private fun AddSavesSheet(
                                 picked = if (isPicked) picked - save.id else picked + save.id
                             },
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(18.dp),
+                            shape = RoundedCornerShape(StashRadius.media),
                             color = if (isPicked) {
                                 MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
                             } else {
@@ -587,12 +594,12 @@ private fun AddSavesSheet(
                         }
                     }
                 }
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(StashSpacing.md))
                 Button(
                     onClick = { onAdd(picked.toList()) },
                     enabled = picked.isNotEmpty(),
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(50),
+                    shape = RoundedCornerShape(StashRadius.pill),
                     contentPadding = PaddingValues(vertical = 13.dp),
                 ) {
                     Text(
@@ -624,7 +631,7 @@ fun MoveSavesSheet(
             initialValue = SheetValue.Hidden,
             enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
         ),
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        shape = RoundedCornerShape(topStart = StashRadius.sheet, topEnd = StashRadius.sheet),
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
         contentColor = MaterialTheme.colorScheme.onSurface,
         dragHandle = { BottomSheetDefaults.DragHandle(color = MaterialTheme.colorScheme.outline) },
@@ -633,8 +640,8 @@ fun MoveSavesSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+                .padding(start = StashSpacing.lg, end = StashSpacing.lg, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(StashSpacing.xs),
         ) {
             Text(
                 text = "Move $count ${if (count == 1) "save" else "saves"} to",

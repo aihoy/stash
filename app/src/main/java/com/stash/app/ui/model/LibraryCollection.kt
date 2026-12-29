@@ -8,4 +8,5 @@ data class LibraryCollection(
     val saveCount: Int,
     /** Up to three newest saves' thumbnails, newest first. Null entries have no thumbnail. */
     val previewPaths: List<String?>,
+    val favourite: Boolean = false,
 )

@@ -1,6 +1,8 @@
 package com.stash.app.data
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import androidx.room.withTransaction
 import com.stash.app.data.ai.AiAnalysis
@@ -8,6 +10,10 @@ import com.stash.app.data.ai.AnalysisScheduler
 import com.stash.app.data.ai.GeminiClient
 import com.stash.app.data.ai.IdentifyOutcome
 import com.stash.app.data.ai.TitleOutcome
+import com.stash.app.data.ai.TitleFixScheduler
+import com.stash.app.data.ai.IdentifyScheduler
+import com.stash.app.data.fetch.ContentFetchScheduler
+import com.stash.app.data.fetch.ThumbnailFetchScheduler
 import com.stash.app.data.ai.isIdentifiableWorkType
 import com.stash.app.data.db.CollectionEntity
 import com.stash.app.data.db.EntityEntity
@@ -20,10 +26,15 @@ import com.stash.app.data.db.StashDatabase
 import com.stash.app.data.db.foundEntityNames
 import com.stash.app.data.db.images
 import com.stash.app.data.db.media
+import com.stash.app.data.entities.AniListClient
+import com.stash.app.data.entities.EntityCandidate
 import com.stash.app.data.entities.EntityCandidates
+import com.stash.app.data.entities.EntityDetails
 import com.stash.app.data.entities.EntityLookupScheduler
 import com.stash.app.data.entities.EntityResolver
 import com.stash.app.data.entities.LookupOutcome
+import com.stash.app.data.entities.RawgClient
+import com.stash.app.data.entities.TmdbClient
 import com.stash.app.data.entities.providerForCategory
 import com.stash.app.data.entities.providerLabel
 import com.stash.app.data.entities.providerNeedsKey
@@ -33,6 +44,8 @@ import com.stash.app.data.fetch.FetchedContent
 import com.stash.app.data.fetch.FileDownloader
 import com.stash.app.data.fetch.ImageInfo
 import com.stash.app.data.settings.AiSettingsStore
+import com.stash.app.data.settings.AppPreferences
+import com.stash.app.data.settings.normalizeTypeLabel
 import com.stash.app.data.settings.ProviderKeysStore
 import com.stash.app.data.share.LinkResolver
 import com.stash.app.data.share.PendingNotices
@@ -51,6 +64,7 @@ class StashRepository(
     private val database: StashDatabase,
     private val providerKeys: ProviderKeysStore,
     private val aiSettings: AiSettingsStore,
+    private val appPreferences: AppPreferences,
 ) {
     private val appContext = context.applicationContext
     private val collectionDao = database.collectionDao()
@@ -122,13 +136,26 @@ class StashRepository(
     suspend fun moveSaves(saveIds: List<String>, collectionId: String?) {
         if (saveIds.isEmpty()) return
         saveDao.moveToCollection(saveIds, collectionId)
+        if (collectionId != null) appPreferences.recordRecentCollection(collectionId)
     }
 
     suspend fun updateSave(id: String, title: String, note: String, collectionId: String?) {
         saveDao.updateDetails(id, title, note, collectionId)
+        if (collectionId != null) appPreferences.recordRecentCollection(collectionId)
     }
 
+    /** Moves saves to Trash; files and metadata stay until the trash retention expires. */
     suspend fun deleteSaves(saveIds: List<String>) {
+        if (saveIds.isEmpty()) return
+        saveDao.setTrashed(saveIds, System.currentTimeMillis())
+    }
+
+    suspend fun restoreSaves(saveIds: List<String>) {
+        if (saveIds.isEmpty()) return
+        saveDao.restoreFromTrash(saveIds)
+    }
+
+    suspend fun deleteSavesPermanently(saveIds: List<String>) {
         if (saveIds.isEmpty()) return
         val saves = saveDao.getByIds(saveIds)
         saveDao.deleteByIds(saveIds)
@@ -139,6 +166,17 @@ class StashRepository(
             save.media.forEach { deleteOwnedFile(it, "media") }
         }
         pruneOrphanEntities()
+    }
+
+    /** Permanently removes Trash items older than the configured number of days. */
+    suspend fun purgeExpiredTrash(): Int {
+        val days = appPreferences.state.value.trashRetentionDays
+        if (days <= 0) return 0
+        val cutoff = System.currentTimeMillis() - days * DAY_MS
+        val expired = saveDao.getAll().filter { it.trashedAt in 1..cutoff }.map { it.id }
+        if (expired.isEmpty()) return 0
+        deleteSavesPermanently(expired)
+        return expired.size
     }
 
     private suspend fun pruneOrphanEntities() {
@@ -157,6 +195,7 @@ class StashRepository(
     suspend fun findDuplicateLink(url: String, excludeId: String? = null): SaveEntity? {
         val key = ShareLinks.normalize(url)
         return saveDao.getAll().firstOrNull { save ->
+            if (save.trashedAt != 0L) return@firstOrNull false
             if (save.id == excludeId) return@firstOrNull false
             val existing = save.sourceUrl ?: return@firstOrNull false
             ShareLinks.normalize(existing) == key
@@ -197,6 +236,7 @@ class StashRepository(
             )
         }
         saveDao.upsertAll(saves)
+        if (collectionId != null) appPreferences.recordRecentCollection(collectionId)
         AnalysisNotifier.markPending(appContext, saves.map { it.id })
         return true
     }
@@ -231,6 +271,7 @@ class StashRepository(
                     titlePrepared = true,
                 )
                 saveDao.upsertAll(listOf(save))
+                if (collectionId != null) appPreferences.recordRecentCollection(collectionId)
                 AnalysisNotifier.markPending(appContext, listOf(save.id))
                 true
             } catch (e: CancellationException) {
@@ -244,13 +285,13 @@ class StashRepository(
     }
 
     suspend fun hasPendingContentWork(): Boolean = saveDao.getAll().any { save ->
-        save.sourceUrl != null && (save.status.isEmpty() || save.status == SaveStatus.PENDING_FETCH)
+        save.trashedAt == 0L && save.sourceUrl != null && (save.status.isEmpty() || save.status == SaveStatus.PENDING_FETCH)
     }
 
-    suspend fun hasPendingAnalysis(): Boolean = saveDao.getAll().any { it.status == SaveStatus.FETCHED }
+    suspend fun hasPendingAnalysis(): Boolean = saveDao.getAll().any { it.trashedAt == 0L && it.status == SaveStatus.FETCHED }
 
     suspend fun getPendingAnalysis(): List<SaveEntity> = saveDao.getAll()
-        .filter { it.status == SaveStatus.FETCHED }
+        .filter { it.trashedAt == 0L && it.status == SaveStatus.FETCHED }
         .sortedBy { it.createdAt }
 
     suspend fun applyAnalysis(save: SaveEntity, analysis: AiAnalysis) {
@@ -266,19 +307,29 @@ class StashRepository(
             }
             else -> aiTitle ?: current.title
         }
-        val existingTypes = saveDao.getAll().mapNotNull { it.type.takeIf(String::isNotBlank) }
+        val existingTypes = existingTypeTags()
         val type = normalizeTypeTag(analysis.type, existingTypes)
-        val entityNames = analysis.entities
-            .map { it.trim() }
-            .filter { it.isNotEmpty() && !it.equals("unknown", ignoreCase = true) }
-            .distinctBy { it.lowercase() }
-            .take(8)
-            .ifEmpty {
-                analysis.entityName.trim()
-                    .takeIf { it.isNotEmpty() && !it.equals("unknown", ignoreCase = true) }
-                    ?.let { listOf(it) }
-                    .orEmpty()
-            }
+        val manualNames = current.foundEntityNames()
+        val entityNames = if (current.entitiesEdited) {
+            manualNames
+        } else {
+            analysis.entities
+                .map { it.trim() }
+                .filter { it.isNotEmpty() && !it.equals("unknown", ignoreCase = true) }
+                .distinctBy { it.lowercase() }
+                .take(8)
+                .ifEmpty {
+                    analysis.entityName.trim()
+                        .takeIf { it.isNotEmpty() && !it.equals("unknown", ignoreCase = true) }
+                        ?.let { listOf(it) }
+                        .orEmpty()
+                }
+        }
+        val primaryEntityName = if (current.entitiesEdited) {
+            manualNames.firstOrNull().orEmpty()
+        } else {
+            analysis.entityName
+        }
         val description = analysis.description.ifBlank { current.description }
         saveDao.applyAnalysisResult(
             id = save.id,
@@ -288,7 +339,7 @@ class StashRepository(
             tags = analysis.tags.joinToString("\n"),
             takeaways = analysis.keyTakeaways.joinToString("\n"),
             entities = entityNames.joinToString("\n"),
-            entityName = analysis.entityName,
+            entityName = primaryEntityName,
             confidence = analysis.confidence,
             status = SaveStatus.ANALYZED,
         )
@@ -297,7 +348,7 @@ class StashRepository(
                 title = title,
                 type = type,
                 entities = entityNames.joinToString("\n"),
-                entityName = analysis.entityName,
+                entityName = primaryEntityName,
             ),
         )
         updateEntityFallbackSynopsis(
@@ -305,7 +356,7 @@ class StashRepository(
             description = description,
         )
         if (hasPendingEntityLookups()) EntityLookupScheduler.schedule(appContext)
-        AnalysisNotifier.notifyIfPending(appContext, current.id, title, analysis.entityName)
+        AnalysisNotifier.notifyIfPending(appContext, current.id, title, primaryEntityName)
     }
 
     private suspend fun updateEntityFallbackSynopsis(entityNames: List<String>, description: String) {
@@ -380,6 +431,14 @@ class StashRepository(
                 )
                 changed = true
             }
+        }
+        val brokenNamed = entityDao.getAll().filter { entity ->
+            val bad = entity.name.isBlank() || entity.name.equals("null", true) || entity.name.equals("undefined", true)
+            bad && entity.rawName.isNotBlank() && !entity.rawName.equals("null", true)
+        }
+        for (entity in brokenNamed) {
+            entityDao.upsert(entity.copy(name = entity.rawName.trim()))
+            changed = true
         }
         if (changed) pruneOrphanEntities()
     }
@@ -475,7 +534,7 @@ class StashRepository(
     suspend fun getPendingWorkIdentifications(): List<SaveEntity> {
         val tried = identificationTriedIds()
         return saveDao.getAll()
-            .filter { it.status == SaveStatus.ANALYZED }
+            .filter { it.trashedAt == 0L && it.status == SaveStatus.ANALYZED }
             .filter {
                 val name = it.entityName.trim()
                 name.isEmpty() || name.equals("unknown", ignoreCase = true)
@@ -515,7 +574,7 @@ class StashRepository(
     /** Creates entity rows for all already-analyzed saves (including saves analyzed before step 7). */
     suspend fun ensureEntitiesForAnalyzedSaves() {
         saveDao.getAll()
-            .filter { it.status == SaveStatus.ANALYZED }
+            .filter { it.trashedAt == 0L && it.status == SaveStatus.ANALYZED }
             .forEach { ensureEntitiesForSave(it) }
     }
 
@@ -751,6 +810,7 @@ class StashRepository(
     suspend fun retryFailedAnalyses() {
         saveDao.resetFailedAnalyses(SaveStatus.FETCHED, SaveStatus.ANALYSIS_FAILED)
         saveDao.clearStatusMessage(SaveStatus.FETCHED)
+        if (aiSettings.current().geminiKey.isNotBlank()) AnalysisScheduler.schedule(appContext)
     }
 
     /** Puts a save back in the AI queue. The worker waits if no Gemini key is set. */
@@ -786,6 +846,11 @@ class StashRepository(
             ?: return VideoDownloadResult.Failed("This save was removed.")
         if (save.media.any { File(it).isFile }) return VideoDownloadResult.Ready
         if (!needsVideoDownload(save)) return VideoDownloadResult.NotNeeded
+        if (appPreferences.state.value.wifiOnlyVideos && !isOnUnmeteredNetwork()) {
+            return VideoDownloadResult.Failed(
+                "Wi-Fi only video downloads are on. Connect to Wi-Fi or change this in Settings.",
+            )
+        }
         synchronized(videoDownloadLock) {
             if (!videoDownloadsInProgress.add(saveId)) return VideoDownloadResult.NotNeeded
         }
@@ -858,28 +923,450 @@ class StashRepository(
         saveDao.clearAllMediaPaths()
     }
 
+    suspend fun setFavourite(id: String, favourite: Boolean) {
+        saveDao.setFavourite(id, favourite)
+    }
+
+    suspend fun setCollectionFavourite(id: String, favourite: Boolean) {
+        collectionDao.setFavourite(id, favourite)
+    }
+
+    suspend fun updateTags(id: String, tags: List<String>) {
+        val clean = tags
+            .map { it.trim().removePrefix("#").trim().lowercase() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .take(30)
+        saveDao.updateTags(id, clean.joinToString("\n"))
+    }
+
+    suspend fun renameTypeTag(oldType: String, newType: String): Boolean {
+        val oldClean = oldType.trim()
+        val newClean = normalizeTypeLabel(newType)
+        if (oldClean.isEmpty() || newClean.isEmpty() || oldClean.equals(newClean, ignoreCase = true)) return false
+        saveDao.renameType(oldClean, newClean)
+        entityDao.renameCategory(oldClean, newClean)
+        appPreferences.renameCustomTypeTag(oldClean, newClean)
+        return true
+    }
+
+    /** Adds a type tag to the AI suggestion list used for future analysis. */
+    suspend fun addTypeTag(raw: String): Boolean {
+        val label = normalizeTypeLabel(raw)
+        if (label.isEmpty()) return false
+        if (existingTypeTags().any { it.equals(label, ignoreCase = true) }) return false
+        return appPreferences.addCustomTypeTag(label) != null
+    }
+
+    /** Stops suggesting a custom tag to the AI. Saves already using it keep their type. */
+    suspend fun removeTypeTagSuggestion(raw: String): Boolean {
+        val label = raw.trim()
+        if (label.isEmpty()) return false
+        if (appPreferences.state.value.customTypeTags.none { it.equals(label, ignoreCase = true) }) return false
+        appPreferences.removeCustomTypeTag(label)
+        return true
+    }
+
+    /** Manual entity search through the provider for the save's category. */
+    suspend fun searchEntityCandidates(query: String, category: String): List<EntityCandidate> = withContext(Dispatchers.IO) {
+        val clean = query.trim()
+        if (clean.isEmpty()) return@withContext emptyList()
+        when (providerForCategory(category)) {
+            EntityProvider.ANILIST -> AniListClient.search(clean, category)
+            EntityProvider.TMDB -> {
+                val key = providerKeys.tmdbKey()
+                if (key.isBlank()) emptyList() else TmdbClient.search(clean, category, key)
+            }
+            EntityProvider.RAWG -> {
+                val key = providerKeys.rawgKey()
+                if (key.isBlank()) emptyList() else RawgClient.search(clean, key)
+            }
+            EntityProvider.OFFICIAL -> listOf(
+                EntityCandidate(
+                    id = "manual",
+                    name = clean,
+                    year = "",
+                    coverUrl = "",
+                    subtitle = "Look up official website",
+                    link = "",
+                ),
+            )
+            else -> emptyList()
+        }
+    }
+
+    private suspend fun upsertEntityFromCandidate(candidate: EntityCandidate, category: String): EntityEntity {
+        val cleanName = candidate.name.trim()
+        val key = EntityKeys.of(cleanName)
+        val now = System.currentTimeMillis()
+        val provider = providerForCategory(category)
+        val existing = entityDao.getByKey(key)
+        val rich = candidate.id.isNotBlank() && candidate.id != "manual" &&
+            (candidate.coverUrl.isNotBlank() || candidate.synopsis.isNotBlank() || candidate.link.isNotBlank())
+        val entity = when {
+            rich -> EntityEntity(
+                entityKey = key,
+                name = cleanName,
+                rawName = existing?.rawName?.ifBlank { cleanName } ?: cleanName,
+                category = category,
+                provider = existing?.provider?.takeIf { it.isNotBlank() } ?: provider,
+                providerId = candidate.id,
+                coverUrl = candidate.coverUrl,
+                year = candidate.year,
+                genres = candidate.genres,
+                synopsis = candidate.synopsis,
+                score = candidate.score,
+                link = candidate.link,
+                status = EntityStatus.RESOLVED,
+                statusMessage = "",
+                candidatesJson = "[]",
+                updatedAt = now,
+            )
+            existing != null && existing.status == EntityStatus.RESOLVED &&
+                existing.name.equals(cleanName, ignoreCase = true) -> existing
+            else -> EntityEntity(
+                entityKey = key,
+                name = cleanName,
+                rawName = existing?.rawName?.ifBlank { cleanName } ?: cleanName,
+                category = category,
+                provider = provider,
+                status = if (provider.isBlank()) EntityStatus.LOCAL else EntityStatus.PENDING,
+                updatedAt = now,
+            )
+        }
+        entityDao.upsert(entity)
+        if (entity.provider == EntityProvider.OFFICIAL && entity.status == EntityStatus.PENDING) {
+            EntityLookupScheduler.schedule(appContext)
+        }
+        return entity
+    }
+
+    private fun cleanEntityNames(save: SaveEntity, primary: String, names: List<String>): Pair<String, String> {
+        val clean = names.map { it.trim() }.filter { it.isNotEmpty() && !it.equals("unknown", true) }
+            .distinctBy { it.lowercase() }
+        val cleanPrimary = primary.trim().takeUnless { it.isEmpty() || it.equals("unknown", true) }
+            ?: clean.firstOrNull().orEmpty()
+        val ordered = if (cleanPrimary.isNotEmpty() && clean.none { it.equals(cleanPrimary, true) }) {
+            listOf(cleanPrimary) + clean
+        } else {
+            clean
+        }
+        return cleanPrimary to ordered.joinToString("\n")
+    }
+
+    suspend fun addEntityToSave(saveId: String, candidate: EntityCandidate, category: String): Boolean {
+        val save = saveDao.getByIds(listOf(saveId)).firstOrNull() ?: return false
+        val cleanName = candidate.name.trim()
+        if (cleanName.isEmpty()) return false
+        upsertEntityFromCandidate(candidate, category)
+        val names = save.foundEntityNames().toMutableList()
+        if (names.none { it.equals(cleanName, true) }) names += cleanName
+        val primary = save.entityName.trim().takeUnless { it.isEmpty() || it.equals("unknown", true) }
+            ?: cleanName
+        val (p, e) = cleanEntityNames(save, primary, names)
+        saveDao.updateManualEntities(save.id, p, e)
+        pruneOrphanEntities()
+        return true
+    }
+
+    suspend fun changeEntityForSave(saveId: String, oldEntityName: String?, candidate: EntityCandidate, category: String): Boolean {
+        val save = saveDao.getByIds(listOf(saveId)).firstOrNull() ?: return false
+        val cleanName = candidate.name.trim()
+        if (cleanName.isEmpty()) return false
+        upsertEntityFromCandidate(candidate, category)
+        val oldName = oldEntityName?.trim()?.takeIf { it.isNotEmpty() } ?: save.entityName.trim()
+        val names = save.foundEntityNames().map {
+            if (it.equals(oldName, true)) cleanName else it
+        }.toMutableList()
+        if (names.none { it.equals(cleanName, true) }) names += cleanName
+        val primaryWasOld = save.entityName.trim().isEmpty() ||
+            save.entityName.equals("unknown", true) ||
+            save.entityName.equals(oldName, true)
+        val primary = if (primaryWasOld) cleanName else save.entityName
+        val (p, e) = cleanEntityNames(save, primary, names)
+        saveDao.updateManualEntities(save.id, p, e)
+        pruneOrphanEntities()
+        return true
+    }
+
+    suspend fun removeEntityFromSave(saveId: String, entityName: String): Boolean {
+        val save = saveDao.getByIds(listOf(saveId)).firstOrNull() ?: return false
+        val target = entityName.trim()
+        val names = save.foundEntityNames().filterNot { it.equals(target, ignoreCase = true) }
+        val primary = if (save.entityName.equals(target, ignoreCase = true)) {
+            names.firstOrNull().orEmpty()
+        } else {
+            save.entityName
+        }
+        val (p, e) = cleanEntityNames(save, primary, names)
+        saveDao.updateManualEntities(save.id, p, e)
+        pruneOrphanEntities()
+        return true
+    }
+
+    suspend fun changeEntityEverywhere(oldEntityKey: String, candidate: EntityCandidate, category: String): Boolean {
+        val old = entityDao.getByKey(oldEntityKey) ?: return false
+        val cleanName = candidate.name.trim()
+        if (cleanName.isEmpty()) return false
+        upsertEntityFromCandidate(candidate, category)
+        for (save in saveDao.getAll()) {
+            val found = save.foundEntityNames()
+            if (found.none { it.equals(old.name, ignoreCase = true) }) continue
+            val names = found.map { if (it.equals(old.name, true)) cleanName else it }
+            val primary = if (save.entityName.equals(old.name, true)) cleanName else save.entityName
+            val (p, e) = cleanEntityNames(save, primary, names)
+            saveDao.updateManualEntities(save.id, p, e)
+        }
+        if (!old.entityKey.equals(EntityKeys.of(cleanName))) entityDao.deleteByKey(old.entityKey)
+        pruneOrphanEntities()
+        return true
+    }
+
+    suspend fun removeEntityEverywhere(entityKey: String): Boolean {
+        val entity = entityDao.getByKey(entityKey) ?: return false
+        for (save in saveDao.getAll()) {
+            val found = save.foundEntityNames()
+            if (found.none { it.equals(entity.name, ignoreCase = true) }) continue
+            val names = found.filterNot { it.equals(entity.name, ignoreCase = true) }
+            val primary = if (save.entityName.equals(entity.name, ignoreCase = true)) {
+                names.firstOrNull().orEmpty()
+            } else {
+                save.entityName
+            }
+            val (p, e) = cleanEntityNames(save, primary, names)
+            saveDao.updateManualEntities(save.id, p, e)
+        }
+        entityDao.deleteByKey(entity.entityKey)
+        pruneOrphanEntities()
+        return true
+    }
+
+    suspend fun mergeEntities(sourceKey: String, targetKey: String): Boolean {
+        if (sourceKey == targetKey) return false
+        val source = entityDao.getByKey(sourceKey) ?: return false
+        val target = entityDao.getByKey(targetKey) ?: return false
+        for (save in saveDao.getAll()) {
+            val found = save.foundEntityNames()
+            if (found.none { it.equals(source.name, ignoreCase = true) }) continue
+            val names = found.map { if (it.equals(source.name, true)) target.name else it }
+            val primary = if (save.entityName.equals(source.name, true)) target.name else save.entityName
+            val (p, e) = cleanEntityNames(save, primary, names)
+            saveDao.updateManualEntities(save.id, p, e)
+        }
+        entityDao.deleteByKey(sourceKey)
+        pruneOrphanEntities()
+        return true
+    }
+
+    suspend fun storageBreakdown(): StorageBreakdown = withContext(Dispatchers.IO) {
+        fun dirStats(name: String): Pair<Long, Int> {
+            val files = File(appContext.filesDir, name).listFiles()?.filter { it.isFile }.orEmpty()
+            return files.sumOf { it.length() } to files.size
+        }
+        val saves = saveDao.getAll()
+        val referenced = buildSet {
+            saves.forEach { save ->
+                addAll(save.images)
+                save.thumbnailPath?.takeIf { it.isNotBlank() }?.let(::add)
+                addAll(save.media)
+            }
+            collectionDao.getAll().forEach { c -> c.coverPath?.takeIf { it.isNotBlank() }?.let(::add) }
+        }
+        var orphanBytes = 0L
+        for (dirName in listOf("images", "thumbnails", "media", "covers")) {
+            File(appContext.filesDir, dirName).listFiles()?.filter { it.isFile }?.forEach { file ->
+                if (file.absolutePath !in referenced) orphanBytes += file.length()
+            }
+        }
+        val (videoBytes, videoCount) = dirStats("media")
+        val (imageBytes, imageCount) = dirStats("images")
+        val (thumbBytes, thumbCount) = dirStats("thumbnails")
+        val (coverBytes, coverCount) = dirStats("covers")
+        val dbBase = appContext.getDatabasePath("stash.db")
+        val dbBytes = listOf(dbBase, File(dbBase.absolutePath + "-wal"), File(dbBase.absolutePath + "-shm"))
+            .filter { it.exists() }.sumOf { it.length() }
+        StorageBreakdown(
+            videoBytes = videoBytes,
+            videoCount = videoCount,
+            imageBytes = imageBytes,
+            imageCount = imageCount,
+            thumbnailBytes = thumbBytes,
+            thumbnailCount = thumbCount,
+            coverBytes = coverBytes,
+            coverCount = coverCount,
+            databaseBytes = dbBytes,
+            orphanBytes = orphanBytes,
+        )
+    }
+
+    /** Removes loose files that are no longer referenced by any save or collection. */
+    suspend fun clearOrphanedFiles(): Long = withContext(Dispatchers.IO) {
+        val referenced = buildSet {
+            saveDao.getAll().forEach { save ->
+                addAll(save.images)
+                save.thumbnailPath?.takeIf { it.isNotBlank() }?.let(::add)
+                addAll(save.media)
+            }
+            collectionDao.getAll().forEach { c -> c.coverPath?.takeIf { it.isNotBlank() }?.let(::add) }
+        }
+        var freed = 0L
+        for (dirName in listOf("images", "thumbnails", "media", "covers")) {
+            File(appContext.filesDir, dirName).listFiles()?.filter { it.isFile }?.forEach { file ->
+                if (file.absolutePath !in referenced && file.delete()) freed += file.length()
+            }
+        }
+        freed
+    }
+
+    /** Deletes downloaded videos older than [days] and clears their save references. */
+    suspend fun cleanupOldVideos(days: Int): Int = withContext(Dispatchers.IO) {
+        if (days <= 0) return@withContext 0
+        val cutoff = System.currentTimeMillis() - days * DAY_MS
+        val dir = File(appContext.filesDir, "media")
+        val removed = mutableSetOf<String>()
+        dir.listFiles()?.filter { it.isFile && it.lastModified() <= cutoff }?.forEach { file ->
+            val path = file.absolutePath
+            if (file.delete()) removed += path
+        }
+        if (removed.isNotEmpty()) {
+            for (save in saveDao.getAll()) {
+                val paths = save.media
+                if (paths.any { it in removed }) {
+                    val remaining = paths.filterNot { it in removed || !File(it).isFile }
+                    saveDao.updateMediaPaths(save.id, remaining.joinToString("\n"))
+                }
+            }
+        }
+        removed.size
+    }
+
+    suspend fun runAutomaticCleanup() {
+        purgeExpiredTrash()
+        val days = appPreferences.state.value.autoDeleteVideosDays
+        if (days > 0) cleanupOldVideos(days)
+    }
+
+    private fun isOnUnmeteredNetwork(): Boolean {
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
+        val capabilities = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+    }
+
+    suspend fun queueSnapshot(): QueueSnapshot {
+        val saves = saveDao.getAll().filter { it.trashedAt == 0L }
+        val entities = entityDao.getAll()
+        val content = saves.filter {
+            it.sourceUrl != null && (it.status.isEmpty() || it.status == SaveStatus.PENDING_FETCH)
+        }.map { QueueItem("content", it.id, it.title, "Waiting to fetch") }
+        val analysis = saves.filter { it.status == SaveStatus.FETCHED }.map {
+            QueueItem("analysis", it.id, it.title, if (it.statusMessage.isBlank()) "Waiting for AI" else it.statusMessage)
+        }
+        val failedAnalysis = saves.filter { it.status == SaveStatus.ANALYSIS_FAILED }.map {
+            QueueItem("analysis_failed", it.id, it.title, it.statusMessage.ifBlank { "Analysis failed" })
+        }
+        val titles = saves.filter { isPendingTitleFix(it) }.map {
+            QueueItem("title", it.id, it.title, "Title needs AI")
+        }
+        val thumbs = saves.filter { it.needsThumbnailFetch && it.thumbnailPath == null }.map {
+            QueueItem("thumbnail", it.id, it.title, "Waiting for thumbnail")
+        }
+        val entityItems = entities.filter {
+            it.status == EntityStatus.PENDING || it.status == EntityStatus.NEEDS_KEY || it.status == EntityStatus.FAILED
+        }.map { e ->
+            QueueItem(
+                kind = "entity",
+                id = e.entityKey,
+                title = e.name,
+                detail = when (e.status) {
+                    EntityStatus.NEEDS_KEY -> e.statusMessage.ifBlank { "Needs API key" }
+                    EntityStatus.FAILED -> e.statusMessage.ifBlank { "Lookup failed" }
+                    else -> "Waiting for lookup"
+                },
+            )
+        }
+        val identify = getPendingWorkIdentifications().map {
+            QueueItem("identify", it.id, it.title, "Needs work identification")
+        }
+        return QueueSnapshot(content, analysis, failedAnalysis, titles, entityItems, thumbs, identify)
+    }
+
+    suspend fun retryQueueItem(kind: String, id: String) {
+        when (kind) {
+            "content" -> {
+                saveDao.updateStatusWithMessage(id, SaveStatus.PENDING_FETCH, "")
+                ContentFetchScheduler.schedule(appContext)
+            }
+            "analysis" -> {
+                saveDao.updateStatusWithMessage(id, SaveStatus.FETCHED, "")
+                AnalysisScheduler.schedule(appContext)
+            }
+            "analysis_failed" -> {
+                saveDao.updateStatusWithMessage(id, SaveStatus.FETCHED, "")
+                AnalysisScheduler.schedule(appContext)
+            }
+            "title" -> {
+                saveDao.markTitleNeedsAi(id)
+                TitleFixScheduler.schedule(appContext)
+            }
+            "thumbnail" -> ThumbnailFetchScheduler.schedule(appContext)
+            "entity" -> retryEntityLookup(id)
+            "identify" -> {
+                clearWorkIdentificationTried(id)
+                IdentifyScheduler.schedule(appContext)
+            }
+        }
+    }
+
+    suspend fun retryAllQueue() {
+        saveDao.getAll().filter { it.trashedAt == 0L && it.status == SaveStatus.FETCHED }
+            .forEach { saveDao.updateStatusWithMessage(it.id, SaveStatus.FETCHED, "") }
+        saveDao.resetFailedAnalyses(SaveStatus.FETCHED, SaveStatus.ANALYSIS_FAILED)
+        entityDao.getAll().filter {
+            it.status == EntityStatus.FAILED || it.status == EntityStatus.NEEDS_KEY
+        }.forEach { entity ->
+            val provider = providerForCategory(entity.category)
+            entityDao.upsert(
+                entity.copy(
+                    provider = provider.ifBlank { entity.provider },
+                    status = if (provider.isBlank() && entity.provider.isBlank()) EntityStatus.LOCAL else EntityStatus.PENDING,
+                    statusMessage = "",
+                    updatedAt = System.currentTimeMillis(),
+                ),
+            )
+        }
+        identificationPrefs().edit().remove("tried_save_ids").apply()
+        ContentFetchScheduler.schedule(appContext)
+        AnalysisScheduler.schedule(appContext)
+        TitleFixScheduler.schedule(appContext)
+        IdentifyScheduler.schedule(appContext)
+        EntityLookupScheduler.schedule(appContext)
+        ThumbnailFetchScheduler.schedule(appContext)
+    }
+
     private val videoDownloadLock = Any()
     private val videoDownloadsInProgress = mutableSetOf<String>()
 
-    suspend fun existingTypeTags(): List<String> = saveDao.getAll()
-        .mapNotNull { it.type.takeIf(String::isNotBlank) }
-        .distinct()
-        .sortedBy { it.lowercase() }
+    suspend fun existingTypeTags(): List<String> {
+        val fromSaves = saveDao.getAll()
+            .filter { it.trashedAt == 0L }
+            .mapNotNull { it.type.takeIf(String::isNotBlank) }
+        val custom = appPreferences.state.value.customTypeTags
+        return (fromSaves + custom)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinctBy { it.lowercase() }
+            .sortedBy { it.lowercase() }
+    }
 
     private fun normalizeTypeTag(raw: String, existing: List<String>): String {
-        val clean = raw.trim()
-            .replace(Regex("""\s+"""), " ")
-            .trim('.', ',', ';', ':', '#')
-            .take(32)
+        val clean = normalizeTypeLabel(raw)
         if (clean.isEmpty()) return "Other"
         existing.firstOrNull { it.equals(clean, ignoreCase = true) }?.let { return it }
         val singular = clean.removeSuffix("s")
         if (singular != clean) {
             existing.firstOrNull { it.equals(singular, ignoreCase = true) }?.let { return it }
         }
-        return clean.split(' ').joinToString(" ") { word ->
-            word.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
-        }
+        return clean
     }
 
     /**
@@ -939,9 +1426,9 @@ class StashRepository(
     }
 
     suspend fun getPendingTitleFixes(): List<SaveEntity> =
-        saveDao.getAll().filter { isPendingTitleFix(it) }
+        saveDao.getAll().filter { it.trashedAt == 0L && isPendingTitleFix(it) }
 
-    suspend fun hasPendingTitleFixes(): Boolean = saveDao.getAll().any { isPendingTitleFix(it) }
+    suspend fun hasPendingTitleFixes(): Boolean = saveDao.getAll().any { it.trashedAt == 0L && isPendingTitleFix(it) }
 
     private fun isPendingTitleFix(save: SaveEntity): Boolean {
         if (!save.titlePrepared || save.titleEdited) return false
@@ -1042,11 +1529,11 @@ class StashRepository(
 
     /** Imported saves waiting for a slow background thumbnail fetch. */
     suspend fun hasPendingThumbnailFetches(): Boolean =
-        saveDao.getAll().any { it.needsThumbnailFetch && it.thumbnailPath == null }
+        saveDao.getAll().any { it.trashedAt == 0L && it.needsThumbnailFetch && it.thumbnailPath == null }
 
     suspend fun fetchPendingThumbnails(maxCount: Int): ThumbnailBatchResult = withContext(Dispatchers.IO) {
         val pending = saveDao.getAll()
-            .filter { it.needsThumbnailFetch && it.thumbnailPath == null }
+            .filter { it.trashedAt == 0L && it.needsThumbnailFetch && it.thumbnailPath == null }
             .sortedBy { it.createdAt }
         var processed = 0
         var retry = false
@@ -1088,7 +1575,7 @@ class StashRepository(
             processed++
             if (processed < maxCount) delay(THUMBNAIL_DELAY_MS)
         }
-        val remaining = saveDao.getAll().any { it.needsThumbnailFetch && it.thumbnailPath == null }
+        val remaining = saveDao.getAll().any { it.trashedAt == 0L && it.needsThumbnailFetch && it.thumbnailPath == null }
         ThumbnailBatchResult(retryNeeded = retry, hasMore = remaining)
     }
 
@@ -1104,7 +1591,7 @@ class StashRepository(
     /** Resolves Instagram `/share/` links saved while offline and warns if one turns out to be a duplicate. */
     suspend fun resolvePendingShareLinks() {
         val pending = saveDao.getAll().filter { save ->
-            save.sourceUrl?.let(ShareLinks::isInstagramShareUrl) == true
+            save.trashedAt == 0L && save.sourceUrl?.let(ShareLinks::isInstagramShareUrl) == true
         }
         for (save in pending) {
             val oldUrl = save.sourceUrl ?: continue
@@ -1123,7 +1610,8 @@ class StashRepository(
      */
     suspend fun fetchPendingContent(): Boolean {
         val pending = saveDao.getAll().filter { save ->
-            save.sourceUrl != null && (save.status.isEmpty() || save.status == SaveStatus.PENDING_FETCH)
+            save.trashedAt == 0L && save.sourceUrl != null &&
+                (save.status.isEmpty() || save.status == SaveStatus.PENDING_FETCH)
         }
         var retryNeeded = false
         for (save in pending) {
@@ -1254,7 +1742,46 @@ class StashRepository(
     companion object {
         private const val MAX_STATUS_MESSAGE = 160
         private const val THUMBNAIL_DELAY_MS = 2500L
+        private const val DAY_MS = 24L * 60L * 60L * 1000L
     }
+}
+
+data class StorageBreakdown(
+    val videoBytes: Long,
+    val videoCount: Int,
+    val imageBytes: Long,
+    val imageCount: Int,
+    val thumbnailBytes: Long,
+    val thumbnailCount: Int,
+    val coverBytes: Long,
+    val coverCount: Int,
+    val databaseBytes: Long,
+    val orphanBytes: Long,
+) {
+    val totalBytes: Long get() = videoBytes + imageBytes + thumbnailBytes + coverBytes + databaseBytes
+}
+
+data class QueueItem(
+    val kind: String,
+    val id: String,
+    val title: String,
+    val detail: String,
+)
+
+data class QueueSnapshot(
+    val contentPending: List<QueueItem> = emptyList(),
+    val analysisPending: List<QueueItem> = emptyList(),
+    val analysisFailed: List<QueueItem> = emptyList(),
+    val titlePending: List<QueueItem> = emptyList(),
+    val entityPending: List<QueueItem> = emptyList(),
+    val thumbnailPending: List<QueueItem> = emptyList(),
+    val identifyPending: List<QueueItem> = emptyList(),
+) {
+    val totalPending: Int
+        get() = contentPending.size + analysisPending.size + titlePending.size +
+            entityPending.size + thumbnailPending.size + identifyPending.size
+    val totalFailed: Int
+        get() = analysisFailed.size + entityPending.count { it.detail.contains("failed", true) || it.detail.contains("Needs API", true) }
 }
 
 data class ThumbnailBatchResult(val retryNeeded: Boolean, val hasMore: Boolean)

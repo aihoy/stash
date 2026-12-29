@@ -1,5 +1,6 @@
 package com.stash.app.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -31,6 +32,9 @@ import com.stash.app.data.db.SaveEntity
 import com.stash.app.data.db.images
 import com.stash.app.ui.components.EmptyState
 import com.stash.app.ui.components.StashImage
+import com.stash.app.ui.theme.StashRadius
+import com.stash.app.ui.theme.StashSpacing
+import com.stash.app.ui.theme.cardBorder
 import java.io.File
 
 @Composable
@@ -85,15 +89,16 @@ fun ViewerScreen(
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .padding(horizontal = StashSpacing.md, vertical = StashSpacing.sm),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Surface(
                     onClick = onBack,
                     modifier = Modifier.size(44.dp),
                     shape = CircleShape,
-                    color = Color(0x99000000),
+                    color = Color(0xB3111214),
                     contentColor = Color.White,
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
@@ -106,15 +111,16 @@ fun ViewerScreen(
                 Spacer(Modifier.weight(1f))
                 if (images.size > 1) {
                     Surface(
-                        shape = RoundedCornerShape(50),
-                        color = Color(0x99000000),
+                        shape = RoundedCornerShape(StashRadius.pill),
+                        color = Color(0xB3111214),
                         contentColor = Color.White,
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
                     ) {
                         Text(
                             text = "${pagerState.currentPage + 1} / ${images.size}",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Medium,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
                         )
                     }
                 }
@@ -126,14 +132,15 @@ fun ViewerScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .padding(horizontal = StashSpacing.md, vertical = StashSpacing.sm),
             ) {
                 Surface(
                     onClick = onBack,
                     modifier = Modifier.size(44.dp),
                     shape = CircleShape,
-                    color = Color(0x99000000),
+                    color = Color(0xB3111214),
                     contentColor = Color.White,
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(

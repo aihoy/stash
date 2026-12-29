@@ -1,15 +1,20 @@
 package com.stash.app.ui.components
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,14 +23,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,6 +44,10 @@ import androidx.compose.ui.unit.dp
 import com.stash.app.data.db.SaveEntity
 import com.stash.app.data.db.SaveStatus
 import com.stash.app.data.db.images
+import com.stash.app.ui.theme.StashMotion
+import com.stash.app.ui.theme.StashRadius
+import com.stash.app.ui.theme.StashSpacing
+import com.stash.app.ui.theme.pressScale
 
 private val SOURCE_LABELS = mapOf(
     "instagram" to "Instagram",
@@ -59,17 +71,25 @@ fun SaveCard(
     modifier: Modifier = Modifier,
     selected: Boolean = false,
     selectionMode: Boolean = false,
+    compact: Boolean = false,
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
 ) {
-    val shape = RoundedCornerShape(24.dp)
+    val shape = RoundedCornerShape(if (compact) StashRadius.media else StashRadius.card)
+    val interactionSource = remember { MutableInteractionSource() }
     val borderColor by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
-        animationSpec = tween(180),
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+        },
+        animationSpec = StashMotion.fastSpec(),
         label = "saveCardBorder",
     )
     val clickModifier = if (onClick != null || onLongClick != null) {
         Modifier.combinedClickable(
+            interactionSource = interactionSource,
+            indication = LocalIndication.current,
             onClick = { onClick?.invoke() },
             onLongClick = onLongClick,
         )
@@ -80,9 +100,10 @@ fun SaveCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .pressScale(interactionSource)
             .clip(shape)
             .background(MaterialTheme.colorScheme.surfaceContainer)
-            .border(2.dp, borderColor, shape)
+            .border(1.dp, borderColor, shape)
             .then(clickModifier),
     ) {
         Box(
@@ -97,20 +118,23 @@ fun SaveCard(
             Column(
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp),
+                    .padding(if (compact) 8.dp else StashSpacing.sm),
+                verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp),
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Badge(
-                        text = sourceLabel(save.source),
-                        background = Color(0xCC121214),
-                        content = Color.White,
-                    )
+                Row(horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp)) {
+                    if (!compact) {
+                        Badge(
+                            text = sourceLabel(save.source),
+                            background = Color(0xCC111214),
+                            content = Color.White,
+                        )
+                    }
                     if (save.type.isNotBlank()) {
                         Badge(
                             text = save.type,
                             background = MaterialTheme.colorScheme.primary,
                             content = MaterialTheme.colorScheme.onPrimary,
+                            compact = compact,
                         )
                     }
                 }
@@ -143,7 +167,27 @@ fun SaveCard(
                             else -> Color(0xFFB9C7E6)
                         },
                         maxLines = 2,
+                        compact = compact,
                     )
+                }
+            }
+            if (save.favourite && !selectionMode) {
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(if (compact) 8.dp else StashSpacing.sm),
+                    shape = CircleShape,
+                    color = Color(0xCC111214),
+                    contentColor = MaterialTheme.colorScheme.primary,
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
+                ) {
+                    Box(modifier = Modifier.size(if (compact) 24.dp else 28.dp), contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Star,
+                            contentDescription = "Favourite",
+                            modifier = Modifier.size(if (compact) 14.dp else 16.dp),
+                        )
+                    }
                 }
             }
             val imageCount = save.images.size
@@ -151,15 +195,16 @@ fun SaveCard(
                 Surface(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(10.dp),
-                    shape = RoundedCornerShape(50),
-                    color = Color(0xCC121214),
+                        .padding(StashSpacing.sm),
+                    shape = RoundedCornerShape(StashRadius.pill),
+                    color = Color(0xCC111214),
                     contentColor = Color.White,
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.PhotoLibrary,
@@ -179,11 +224,11 @@ fun SaveCard(
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(10.dp)
-                        .size(28.dp)
+                        .padding(StashSpacing.sm)
+                        .size(30.dp)
                         .clip(CircleShape)
                         .background(
-                            if (selected) MaterialTheme.colorScheme.primary else Color(0xB3121214),
+                            if (selected) MaterialTheme.colorScheme.primary else Color(0xB3111214),
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -192,13 +237,13 @@ fun SaveCard(
                             imageVector = Icons.Rounded.Check,
                             contentDescription = "Selected",
                             tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(17.dp),
+                            modifier = Modifier.size(18.dp),
                         )
                     } else {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .border(1.5.dp, Color.White.copy(alpha = 0.75f), CircleShape),
+                                .border(1.5.dp, Color.White.copy(alpha = 0.8f), CircleShape),
                         )
                     }
                 }
@@ -206,14 +251,17 @@ fun SaveCard(
         }
         Text(
             text = save.title,
-            style = MaterialTheme.typography.titleMedium,
+            style = if (compact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 2,
             minLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 11.dp),
+                .padding(
+                    horizontal = if (compact) 9.dp else 14.dp,
+                    vertical = if (compact) 10.dp else 13.dp,
+                ),
         )
     }
 }
@@ -224,11 +272,13 @@ private fun Badge(
     background: Color,
     content: Color,
     maxLines: Int = 1,
+    compact: Boolean = false,
 ) {
     Surface(
-        shape = if (maxLines > 1) RoundedCornerShape(12.dp) else RoundedCornerShape(50),
+        shape = if (maxLines > 1) RoundedCornerShape(10.dp) else RoundedCornerShape(StashRadius.pill),
         color = background,
         contentColor = content,
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
     ) {
         Text(
             text = text,
@@ -236,7 +286,132 @@ private fun Badge(
             fontWeight = FontWeight.SemiBold,
             maxLines = maxLines,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            modifier = Modifier.padding(
+                horizontal = if (compact) 6.dp else 9.dp,
+                vertical = if (compact) 3.dp else 5.dp,
+            ),
         )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun SaveListCard(
+    save: SaveEntity,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    selectionMode: Boolean = false,
+    onClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
+) {
+    val shape = RoundedCornerShape(StashRadius.card)
+    val interactionSource = remember { MutableInteractionSource() }
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+        animationSpec = StashMotion.fastSpec(),
+        label = "saveListBorder",
+    )
+    val clickModifier = if (onClick != null || onLongClick != null) {
+        Modifier.combinedClickable(
+            interactionSource = interactionSource,
+            indication = LocalIndication.current,
+            onClick = { onClick?.invoke() },
+            onLongClick = onLongClick,
+        )
+    } else {
+        Modifier
+    }
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .pressScale(interactionSource)
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .border(1.dp, borderColor, shape)
+            .then(clickModifier),
+    ) {
+        Row(
+            modifier = Modifier.padding(StashSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(width = 76.dp, height = 102.dp)
+                    .clip(RoundedCornerShape(StashRadius.media))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+            ) {
+                ThumbnailImage(
+                    path = save.thumbnailPath,
+                    modifier = Modifier.fillMaxSize(),
+                    iconSize = 28.dp,
+                )
+                if (selectionMode) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(6.dp)
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .background(if (selected) MaterialTheme.colorScheme.primary else Color(0xB3111214)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (selected) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = "Selected",
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.width(StashSpacing.md))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = save.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = listOf(sourceLabel(save.source), save.type.ifBlank { "Other" }).joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val entity = save.entityName.trim().takeIf {
+                    it.isNotEmpty() && !it.equals("unknown", ignoreCase = true)
+                }
+                if (entity != null) {
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = entity,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (save.favourite) {
+                Icon(
+                    imageVector = Icons.Rounded.Star,
+                    contentDescription = "Favourite",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp),
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
     }
 }

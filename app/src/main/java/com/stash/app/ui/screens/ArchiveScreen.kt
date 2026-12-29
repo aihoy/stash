@@ -33,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -40,6 +41,9 @@ import com.stash.app.data.db.SaveEntity
 import com.stash.app.ui.components.EmptyState
 import com.stash.app.ui.components.ThumbnailImage
 import com.stash.app.ui.components.sourceLabel
+import com.stash.app.ui.theme.StashRadius
+import com.stash.app.ui.theme.StashSpacing
+import com.stash.app.ui.theme.cardBorder
 
 @Composable
 fun ArchiveScreen(
@@ -59,7 +63,7 @@ fun ArchiveScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = StashSpacing.md, vertical = StashSpacing.sm),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Surface(
@@ -68,6 +72,7 @@ fun ArchiveScreen(
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 contentColor = MaterialTheme.colorScheme.onSurface,
+                border = MaterialTheme.colorScheme.cardBorder,
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
@@ -94,8 +99,13 @@ fun ArchiveScreen(
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 40.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(
+                    start = StashSpacing.lg,
+                    end = StashSpacing.lg,
+                    top = StashSpacing.xs,
+                    bottom = 40.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(StashSpacing.sm),
             ) {
                 items(archivedSaves, key = { it.id }) { save ->
                     ArchivedSaveRow(
@@ -129,21 +139,22 @@ private fun ArchivedSaveRow(
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(StashRadius.card),
         color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
+        border = MaterialTheme.colorScheme.cardBorder,
     ) {
         Row(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.padding(StashSpacing.md),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ThumbnailImage(
                 path = save.thumbnailPath,
                 modifier = Modifier
-                    .width(56.dp)
-                    .height(74.dp),
+                    .width(58.dp)
+                    .height(78.dp)
+                    .clip(RoundedCornerShape(StashRadius.small)),
             )
-            Spacer(Modifier.width(14.dp))
+            Spacer(Modifier.width(StashSpacing.md))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = save.title,
@@ -170,7 +181,7 @@ private fun ArchivedSaveRow(
                 ) {
                     Surface(
                         onClick = onRestore,
-                        shape = RoundedCornerShape(50),
+                        shape = RoundedCornerShape(StashRadius.pill),
                         color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
                         contentColor = MaterialTheme.colorScheme.primary,
                     ) {
@@ -178,12 +189,12 @@ private fun ArchivedSaveRow(
                             text = "Restore",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                         )
                     }
                     Surface(
                         onClick = onDelete,
-                        modifier = Modifier.size(34.dp),
+                        modifier = Modifier.size(36.dp),
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.error.copy(alpha = 0.16f),
                         contentColor = MaterialTheme.colorScheme.error,
@@ -191,7 +202,7 @@ private fun ArchivedSaveRow(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.Delete,
-                                contentDescription = "Delete permanently",
+                                contentDescription = "Move to Trash",
                                 modifier = Modifier.size(18.dp),
                             )
                         }

@@ -50,6 +50,9 @@
                 <data android:mimeType="image/*" />
             </intent-filter>
         </activity>
+        <receiver
+            android:name=".notifications.RetryAnalysisReceiver"
+            android:exported="false" />
     </application>
 
 </manifest>

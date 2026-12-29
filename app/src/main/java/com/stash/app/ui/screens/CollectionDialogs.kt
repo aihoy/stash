@@ -1,6 +1,7 @@
-package com.stash.app.ui.screens
+﻿package com.stash.app.ui.screens
 
 import android.net.Uri
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +26,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.ImageNotSupported
 import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
@@ -58,6 +60,11 @@ import com.stash.app.data.db.CollectionEntity
 import com.stash.app.data.db.SaveEntity
 import com.stash.app.ui.components.StashImage
 import com.stash.app.ui.model.LibraryCollection
+import com.stash.app.ui.theme.StashMotion
+import com.stash.app.ui.theme.StashRadius
+import com.stash.app.ui.theme.StashSpacing
+import com.stash.app.ui.theme.cardBorder
+import com.stash.app.ui.theme.subtleBorder
 
 const val MAX_COLLECTION_NAME = 60
 
@@ -87,13 +94,13 @@ fun StashTextField(
         singleLine = singleLine,
         minLines = minLines,
         visualTransformation = visualTransformation,
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(StashRadius.input),
         textStyle = MaterialTheme.typography.bodyLarge,
         colors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = MaterialTheme.colorScheme.primary,
-            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+            unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.70f),
+            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             cursorColor = MaterialTheme.colorScheme.primary,
             focusedTextColor = MaterialTheme.colorScheme.onSurface,
             unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
@@ -107,9 +114,9 @@ fun StashTextField(
 private fun DialogCard(content: @Composable () -> Unit) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(28.dp),
+        shape = RoundedCornerShape(StashRadius.sheet),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+        border = MaterialTheme.colorScheme.cardBorder,
     ) {
         content()
     }
@@ -127,7 +134,7 @@ fun NewCollectionDialog(
 ) {
     Dialog(onDismissRequest = onDismiss) {
         DialogCard {
-            Column(modifier = Modifier.padding(22.dp)) {
+            Column(modifier = Modifier.padding(StashSpacing.xl)) {
                 Text(
                     text = "New collection",
                     style = MaterialTheme.typography.headlineSmall,
@@ -238,7 +245,7 @@ fun RenameCollectionDialog(
     var name by rememberSaveable(initialName) { mutableStateOf(initialName) }
     Dialog(onDismissRequest = onDismiss) {
         DialogCard {
-            Column(modifier = Modifier.padding(22.dp)) {
+            Column(modifier = Modifier.padding(StashSpacing.xl)) {
                 Text(
                     text = "Rename collection",
                     style = MaterialTheme.typography.headlineSmall,
@@ -291,7 +298,7 @@ fun DeleteCollectionDialog(
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(28.dp),
+        shape = RoundedCornerShape(StashRadius.sheet),
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         title = {
             Text(
@@ -316,7 +323,7 @@ fun DeleteCollectionDialog(
                     contentColor = MaterialTheme.colorScheme.onError,
                 ),
             ) {
-                Text("Delete", fontWeight = FontWeight.SemiBold)
+                Text("Move to Trash", fontWeight = FontWeight.SemiBold)
             }
         },
         dismissButton = {
@@ -346,12 +353,13 @@ fun SheetAction(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(StashRadius.media),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         contentColor = contentColor,
+        border = MaterialTheme.colorScheme.subtleBorder,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 15.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -388,6 +396,7 @@ fun CollectionOptionsSheet(
     onChangeCover: () -> Unit,
     onRemoveCover: () -> Unit,
     onTogglePin: () -> Unit,
+    onToggleFavourite: () -> Unit,
     onDelete: () -> Unit,
 ) {
     ModalBottomSheet(
@@ -396,7 +405,7 @@ fun CollectionOptionsSheet(
             initialValue = SheetValue.Hidden,
             enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
         ),
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        shape = RoundedCornerShape(topStart = StashRadius.sheet, topEnd = StashRadius.sheet),
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
         contentColor = MaterialTheme.colorScheme.onSurface,
         dragHandle = { BottomSheetDefaults.DragHandle(color = MaterialTheme.colorScheme.outline) },
@@ -404,8 +413,8 @@ fun CollectionOptionsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 18.dp, end = 18.dp, bottom = 26.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+                .padding(start = StashSpacing.lg, end = StashSpacing.lg, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(StashSpacing.xs),
         ) {
             Text(
                 text = collection.name,
@@ -434,6 +443,12 @@ fun CollectionOptionsSheet(
                 tint = if (collection.pinned) MaterialTheme.colorScheme.primary else null,
             )
             SheetAction(
+                label = if (collection.favourite) "Remove favourite" else "Favourite",
+                icon = Icons.Rounded.Star,
+                onClick = onToggleFavourite,
+                tint = if (collection.favourite) MaterialTheme.colorScheme.primary else null,
+            )
+            SheetAction(
                 label = "Delete collection",
                 icon = Icons.Rounded.Delete,
                 onClick = onDelete,
@@ -451,11 +466,11 @@ fun DeleteSavesDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(28.dp),
+        shape = RoundedCornerShape(StashRadius.sheet),
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         title = {
             Text(
-                text = if (count == 1) "Delete this save?" else "Delete $count saves?",
+                text = if (count == 1) "Move this save to Trash?" else "Move $count saves to Trash?",
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onSurface,
             )
@@ -463,9 +478,9 @@ fun DeleteSavesDialog(
         text = {
             Text(
                 text = if (count == 1) {
-                    "It will be permanently removed from Stash."
+                    "You can restore it from Settings \u2192 Trash until it is permanently deleted."
                 } else {
-                    "They will be permanently removed from Stash."
+                    "You can restore them from Settings \u2192 Trash until they are permanently deleted."
                 },
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -480,7 +495,7 @@ fun DeleteSavesDialog(
                     contentColor = MaterialTheme.colorScheme.onError,
                 ),
             ) {
-                Text("Delete", fontWeight = FontWeight.SemiBold)
+                Text("Move to Trash", fontWeight = FontWeight.SemiBold)
             }
         },
         dismissButton = {
@@ -505,9 +520,9 @@ fun EditSaveDialog(
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(StashRadius.sheet),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+            border = MaterialTheme.colorScheme.cardBorder,
         ) {
             Column(
                 modifier = Modifier
@@ -594,18 +609,29 @@ private fun ChoicePill(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
+    val containerColor by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer,
+        animationSpec = StashMotion.standardSpec(),
+        label = "choicePillContainer",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = StashMotion.standardSpec(),
+        label = "choicePillContent",
+    )
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(50),
-        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer,
-        contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+        shape = RoundedCornerShape(StashRadius.pill),
+        color = containerColor,
+        contentColor = contentColor,
+        border = if (selected) null else MaterialTheme.colorScheme.subtleBorder,
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 15.dp, vertical = 9.dp),
         )
     }
 }

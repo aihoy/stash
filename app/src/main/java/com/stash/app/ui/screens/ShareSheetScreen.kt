@@ -1,10 +1,12 @@
-package com.stash.app.ui.screens
+﻿package com.stash.app.ui.screens
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -78,6 +80,11 @@ import com.stash.app.data.share.SharePayload
 import com.stash.app.ui.ShareEvent
 import com.stash.app.ui.ShareViewModel
 import com.stash.app.ui.components.StashImage
+import com.stash.app.ui.theme.StashMotion
+import com.stash.app.ui.theme.StashRadius
+import com.stash.app.ui.theme.StashSpacing
+import com.stash.app.ui.theme.cardBorder
+import com.stash.app.ui.theme.subtleBorder
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
@@ -85,6 +92,7 @@ import kotlin.math.roundToInt
 fun ShareSheetScreen(
     payload: SharePayload,
     viewModel: ShareViewModel,
+    onOpenExisting: (String) -> Unit,
     onClose: () -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -168,23 +176,23 @@ fun ShareSheetScreen(
         AnimatedVisibility(
             visible = visible,
             modifier = Modifier.align(Alignment.BottomCenter),
-            enter = slideInVertically(animationSpec = tween(280)) { it } + fadeIn(animationSpec = tween(180)),
-            exit = slideOutVertically(animationSpec = tween(200)) { it } + fadeOut(animationSpec = tween(140)),
+            enter = slideInVertically(animationSpec = spring(dampingRatio = 0.86f, stiffness = 320f)) { it } + fadeIn(animationSpec = tween(StashMotion.STANDARD, easing = FastOutSlowInEasing)),
+            exit = slideOutVertically(animationSpec = tween(StashMotion.FAST, easing = FastOutSlowInEasing)) { it } + fadeOut(animationSpec = tween(140)),
         ) {
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .offset { IntOffset(0, animatedDrag.roundToInt()) },
-                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                shape = RoundedCornerShape(topStart = StashRadius.sheet, topEnd = StashRadius.sheet),
                 color = MaterialTheme.colorScheme.surfaceContainer,
                 contentColor = MaterialTheme.colorScheme.onSurface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
+                border = MaterialTheme.colorScheme.cardBorder,
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
-                        .padding(start = 20.dp, end = 20.dp, bottom = 22.dp),
+                        .padding(start = StashSpacing.xl, end = StashSpacing.xl, bottom = StashSpacing.xl),
                 ) {
                     Box(
                         modifier = Modifier
@@ -245,9 +253,11 @@ fun ShareSheetScreen(
                                 payload = payload,
                                 duplicateTitle = state.duplicateTitle,
                                 duplicateCollection = state.duplicateCollection,
+                                duplicateId = state.duplicateId,
                                 saving = state.saving,
                                 onSave = { viewModel.save(payload, null, null) },
                                 onAddToCollection = { picking = true },
+                                onOpenExisting = onOpenExisting,
                                 onClose = dismiss,
                             )
                         }
@@ -278,9 +288,11 @@ private fun SaveChoice(
     payload: SharePayload,
     duplicateTitle: String?,
     duplicateCollection: String?,
+    duplicateId: String?,
     saving: Boolean,
     onSave: () -> Unit,
     onAddToCollection: () -> Unit,
+    onOpenExisting: (String) -> Unit,
     onClose: () -> Unit,
 ) {
     val payloadUrl = payload.primaryUrl
@@ -303,12 +315,12 @@ private fun SaveChoice(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(StashSpacing.md))
 
         if (payload.isEmpty) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(StashRadius.media),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
             ) {
                 Text(
@@ -318,7 +330,7 @@ private fun SaveChoice(
                     modifier = Modifier.padding(16.dp),
                 )
             }
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(StashSpacing.lg))
             Button(
                 onClick = onClose,
                 modifier = Modifier
@@ -336,11 +348,15 @@ private fun SaveChoice(
             }
 
             if (duplicateTitle != null) {
-                Spacer(Modifier.height(12.dp))
-                DuplicateWarning(title = duplicateTitle, collection = duplicateCollection)
+                Spacer(Modifier.height(StashSpacing.sm))
+                DuplicateWarning(
+                    title = duplicateTitle,
+                    collection = duplicateCollection,
+                    onOpenExisting = duplicateId?.let { id -> { onOpenExisting(id) } },
+                )
             }
 
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(StashSpacing.lg))
             Button(
                 onClick = onSave,
                 enabled = !saving,
@@ -351,7 +367,11 @@ private fun SaveChoice(
                 contentPadding = PaddingValues(horizontal = 22.dp),
             ) {
                 Text(
-                    text = if (saving) "Saving…" else "Save",
+                    text = when {
+                        saving -> "Saving…"
+                        duplicateTitle != null -> "Save anyway"
+                        else -> "Save"
+                    },
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -406,9 +426,9 @@ private fun TextPreview(payload: SharePayload, url: String?) {
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(StashRadius.media),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+        border = MaterialTheme.colorScheme.subtleBorder,
     ) {
         Row(
             modifier = Modifier.padding(14.dp),
@@ -510,11 +530,16 @@ private fun ImagePreview(payload: SharePayload) {
 }
 
 @Composable
-private fun DuplicateWarning(title: String, collection: String?) {
+private fun DuplicateWarning(
+    title: String,
+    collection: String?,
+    onOpenExisting: (() -> Unit)?,
+) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(StashRadius.media),
         color = MaterialTheme.colorScheme.errorContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.25f)),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -547,6 +572,20 @@ private fun DuplicateWarning(title: String, collection: String?) {
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+                if (onOpenExisting != null) {
+                    Spacer(Modifier.height(6.dp))
+                    Button(
+                        onClick = onOpenExisting,
+                        shape = RoundedCornerShape(StashRadius.pill),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp),
+                    ) {
+                        Text(
+                            text = "Open existing save",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
                 }
             }
         }
@@ -638,7 +677,7 @@ private fun NewCollectionNameDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(28.dp),
+        shape = RoundedCornerShape(StashRadius.sheet),
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         title = {
             Text(

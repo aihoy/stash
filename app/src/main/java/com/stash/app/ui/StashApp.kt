@@ -2,6 +2,8 @@ package com.stash.app.ui
 
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -31,6 +33,7 @@ import androidx.navigation.navArgument
 import com.stash.app.data.db.SaveEntity
 import com.stash.app.data.db.images
 import com.stash.app.data.settings.AccentColor
+import com.stash.app.data.settings.FontSizeOption
 import com.stash.app.data.settings.ThemeBackground
 import com.stash.app.data.settings.ThemeSettings
 import com.stash.app.ui.components.StashDock
@@ -39,15 +42,21 @@ import com.stash.app.ui.screens.ArchiveScreen
 import com.stash.app.ui.screens.CollectionScreen
 import com.stash.app.ui.screens.EntityPageScreen
 import com.stash.app.ui.screens.HomeScreen
+import com.stash.app.ui.screens.QueueScreen
 import com.stash.app.ui.screens.SaveDetailScreen
 import com.stash.app.ui.screens.SettingsScreen
+import com.stash.app.ui.screens.TrashScreen
 import com.stash.app.ui.screens.ViewerScreen
+import com.stash.app.ui.theme.StashMotion
+import com.stash.app.ui.theme.StashSpacing
 
 private const val COLLECTION_ROUTE = "collection/{collectionId}"
 private const val VIEWER_ROUTE = "viewer/{saveId}?page={page}"
 private const val SAVE_ROUTE = "save/{saveId}"
 private const val ENTITY_ROUTE = "entity/{entityKey}"
 private const val ARCHIVE_ROUTE = "archive"
+private const val TRASH_ROUTE = "trash"
+private const val QUEUE_ROUTE = "queue"
 
 private fun collectionRoute(id: String): String = "collection/${Uri.encode(id)}"
 
@@ -62,6 +71,8 @@ fun StashApp(
     theme: ThemeSettings,
     onBackgroundSelected: (ThemeBackground) -> Unit,
     onAccentSelected: (AccentColor) -> Unit,
+    onCustomAccentSelected: (String?) -> Unit,
+    onFontSizeSelected: (FontSizeOption) -> Unit,
     viewModel: StashViewModel,
     aiViewModel: AiSettingsViewModel,
     openSaveId: String? = null,
@@ -77,12 +88,13 @@ fun StashApp(
     val collections by viewModel.collections.collectAsStateWithLifecycle()
     val library by viewModel.library.collectAsStateWithLifecycle()
     val entities by viewModel.entities.collectAsStateWithLifecycle()
+    val preferences by viewModel.preferences.collectAsStateWithLifecycle()
     val videoLoading by viewModel.videoLoading.collectAsStateWithLifecycle()
     val videoErrors by viewModel.videoErrors.collectAsStateWithLifecycle()
 
-    LaunchedEffect(openSaveId, saves) {
+    LaunchedEffect(openSaveId, saves, archivedSaves) {
         val id = openSaveId ?: return@LaunchedEffect
-        if (saves.any { it.id == id }) {
+        if (saves.any { it.id == id } || archivedSaves.any { it.id == id }) {
             navController.navigate(saveRoute(id)) {
                 launchSingleTop = true
             }
@@ -113,14 +125,22 @@ fun StashApp(
             startDestination = TopLevelDestination.HOME.route,
             modifier = Modifier.fillMaxSize(),
             enterTransition = {
-                fadeIn(animationSpec = tween(220)) +
-                    slideInHorizontally(animationSpec = tween(260)) { it / 16 }
+                fadeIn(animationSpec = tween(StashMotion.STANDARD, easing = FastOutSlowInEasing)) +
+                    slideInHorizontally(
+                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 320f),
+                    ) { it / 18 }
             },
-            exitTransition = { fadeOut(animationSpec = tween(160)) },
-            popEnterTransition = { fadeIn(animationSpec = tween(220)) },
+            exitTransition = {
+                fadeOut(animationSpec = tween(StashMotion.FAST, easing = FastOutSlowInEasing))
+            },
+            popEnterTransition = {
+                fadeIn(animationSpec = tween(StashMotion.FAST, easing = FastOutSlowInEasing))
+            },
             popExitTransition = {
-                fadeOut(animationSpec = tween(160)) +
-                    slideOutHorizontally(animationSpec = tween(240)) { it / 16 }
+                fadeOut(animationSpec = tween(StashMotion.FAST, easing = FastOutSlowInEasing)) +
+                    slideOutHorizontally(
+                        animationSpec = tween(StashMotion.STANDARD, easing = FastOutSlowInEasing),
+                    ) { it / 18 }
             },
         ) {
             composable(TopLevelDestination.HOME.route) {
@@ -128,6 +148,9 @@ fun StashApp(
                     saves = saves,
                     collections = collections,
                     library = library,
+                    preferences = preferences,
+                    onLayoutChange = viewModel::setHomeLayout,
+                    onSortChange = viewModel::setHomeSort,
                     onOpenCollection = { id ->
                         navController.navigate(collectionRoute(id)) {
                             launchSingleTop = true
@@ -139,6 +162,7 @@ fun StashApp(
                     onSetCollectionCover = viewModel::setCollectionCover,
                     onRemoveCollectionCover = viewModel::removeCollectionCover,
                     onSetCollectionPinned = viewModel::setCollectionPinned,
+                    onSetCollectionFavourite = viewModel::setCollectionFavourite,
                     onDeleteCollection = viewModel::deleteCollection,
                     onMoveSaves = viewModel::moveSaves,
                     onDeleteSaves = viewModel::deleteSaves,
@@ -150,10 +174,23 @@ fun StashApp(
                     theme = theme,
                     onBackgroundSelected = onBackgroundSelected,
                     onAccentSelected = onAccentSelected,
+                    onCustomAccentSelected = onCustomAccentSelected,
+                    onFontSizeSelected = onFontSizeSelected,
                     aiViewModel = aiViewModel,
+                    viewModel = viewModel,
                     archivedCount = archivedSaves.size,
                     onOpenArchive = {
                         navController.navigate(ARCHIVE_ROUTE) {
+                            launchSingleTop = true
+                        }
+                    },
+                    onOpenTrash = {
+                        navController.navigate(TRASH_ROUTE) {
+                            launchSingleTop = true
+                        }
+                    },
+                    onOpenQueue = {
+                        navController.navigate(QUEUE_ROUTE) {
                             launchSingleTop = true
                         }
                     },
@@ -165,6 +202,18 @@ fun StashApp(
                     onBack = { navController.popBackStack() },
                     onRestore = viewModel::restoreSave,
                     onDelete = { id -> viewModel.deleteSaves(listOf(id)) },
+                )
+            }
+            composable(TRASH_ROUTE) {
+                TrashScreen(
+                    viewModel = viewModel,
+                    onBack = { navController.popBackStack() },
+                )
+            }
+            composable(QUEUE_ROUTE) {
+                QueueScreen(
+                    viewModel = viewModel,
+                    onBack = { navController.popBackStack() },
                 )
             }
             composable(
@@ -190,9 +239,10 @@ fun StashApp(
                 val saveId = entry.arguments?.getString("saveId").orEmpty()
                 SaveDetailScreen(
                     saveId = saveId,
-                    saves = saves,
+                    saves = saves + archivedSaves,
                     collections = collections,
                     entities = entities,
+                    viewModel = viewModel,
                     videoLoading = saveId in videoLoading,
                     videoError = videoErrors[saveId],
                     onEnsureVideo = viewModel::ensureVideo,
@@ -230,6 +280,7 @@ fun StashApp(
                     entityKey = entityKey,
                     saves = saves,
                     entities = entities,
+                    viewModel = viewModel,
                     onBack = { navController.popBackStack() },
                     onOpenSave = { save ->
                         navController.navigate(saveRoute(save.id)) {
@@ -278,7 +329,7 @@ fun StashApp(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(horizontal = 24.dp, vertical = 12.dp),
+                    .padding(horizontal = StashSpacing.xl, vertical = StashSpacing.sm),
             )
         }
     }

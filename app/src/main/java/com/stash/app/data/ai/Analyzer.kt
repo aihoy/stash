@@ -4,6 +4,7 @@ import android.net.Uri
 import com.stash.app.data.db.SaveEntity
 import com.stash.app.data.db.images
 import com.stash.app.data.db.media
+import com.stash.app.data.settings.PromptDetailLevel
 
 /** Builds the multimodal request for one save and sends it to Gemini. */
 class Analyzer(private val client: GeminiClient = GeminiClient()) {
@@ -12,13 +13,14 @@ class Analyzer(private val client: GeminiClient = GeminiClient()) {
         apiKey: String,
         model: String,
         existingTypes: List<String>,
+        promptDetail: PromptDetailLevel = PromptDetailLevel.Balanced,
     ): AnalysisOutcome {
         val media = mediaSources(save)
         val details = buildDetails(save, existingTypes)
         return client.analyze(
             apiKey = apiKey,
             model = model,
-            promptText = "$INSTRUCTIONS\n\nSaved item details:\n$details",
+            promptText = "$INSTRUCTIONS\n\nSaved item details:\n$details\n\nAnalysis style: ${promptDetail.instruction}",
             imagePaths = media.images,
             videoPaths = media.videos,
             youtubeUrl = media.youtubeUrl,

@@ -8,6 +8,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.stash.app.StashApplication
 import com.stash.app.data.settings.AccentColor
+import com.stash.app.data.settings.FontSizeOption
 import com.stash.app.data.settings.ThemeBackground
 import com.stash.app.data.settings.ThemePreferences
 import com.stash.app.data.settings.ThemeSettings
@@ -26,6 +27,14 @@ class MainViewModel(private val themePreferences: ThemePreferences) : ViewModel(
 
     fun setAccent(accent: AccentColor) {
         viewModelScope.launch { themePreferences.setAccent(accent) }
+    }
+
+    fun setCustomAccent(hex: String?) {
+        viewModelScope.launch { themePreferences.setCustomAccent(hex) }
+    }
+
+    fun setFontSize(fontSize: FontSizeOption) {
+        viewModelScope.launch { themePreferences.setFontSize(fontSize) }
     }
 
     companion object {

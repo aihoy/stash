@@ -10,6 +10,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.stash.app.StashApplication
 import com.stash.app.data.ai.AnalysisScheduler
+import com.stash.app.data.settings.AppPreferences
 import kotlinx.coroutines.CancellationException
 
 class ContentFetchWorker(
@@ -47,8 +48,9 @@ object ContentFetchScheduler {
     private const val WORK_NAME = "content_fetch"
 
     fun schedule(context: Context) {
+        val wifiOnly = AppPreferences(context.applicationContext).state.value.wifiOnlyVideos
         val constraints = Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
             .build()
         val request = OneTimeWorkRequestBuilder<ContentFetchWorker>()
             .setConstraints(constraints)

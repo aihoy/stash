@@ -1,13 +1,20 @@
-package com.stash.app.ui.screens
+﻿package com.stash.app.ui.screens
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import android.view.LayoutInflater
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -41,6 +48,8 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -54,8 +63,12 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -64,6 +77,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -110,11 +124,16 @@ import com.stash.app.data.db.SaveEntity
 import com.stash.app.data.db.foundEntityNames
 import com.stash.app.data.db.images
 import com.stash.app.data.db.media
+import com.stash.app.ui.StashViewModel
 import com.stash.app.ui.components.EntityCard
 import com.stash.app.ui.components.StashImage
 import com.stash.app.ui.components.categoryIcon
 import com.stash.app.ui.components.openExternalUrl
 import com.stash.app.ui.components.sourceLabel
+import com.stash.app.ui.theme.StashRadius
+import com.stash.app.ui.theme.StashSpacing
+import com.stash.app.ui.theme.cardBorder
+import com.stash.app.ui.theme.subtleBorder
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -124,6 +143,7 @@ fun SaveDetailScreen(
     saves: List<SaveEntity>,
     collections: List<CollectionEntity>,
     entities: List<EntityEntity>,
+    viewModel: StashViewModel,
     onBack: () -> Unit,
     onOpenEntity: (String) -> Unit,
     onOpenViewer: (SaveEntity, Int) -> Unit,
@@ -152,6 +172,9 @@ fun SaveDetailScreen(
     var showDelete by remember { mutableStateOf(false) }
     var fullscreen by rememberSaveable(saveId) { mutableStateOf(false) }
     var playerFailed by remember(saveId) { mutableStateOf(false) }
+    var showEditTags by rememberSaveable(saveId) { mutableStateOf(false) }
+    var entityMenuName by remember(saveId) { mutableStateOf<String?>(null) }
+    var entitySearchRequest by remember(saveId) { mutableStateOf<EntitySearchRequest?>(null) }
 
     val videoPath = save?.media?.firstOrNull { File(it).isFile }
     val exoPlayer = remember(saveId, videoPath) {
@@ -341,7 +364,7 @@ fun SaveDetailScreen(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
                             .padding(end = 18.dp, bottom = 10.dp),
-                        shape = RoundedCornerShape(50),
+                        shape = RoundedCornerShape(StashRadius.pill),
                         color = Color(0x99121214),
                         contentColor = Color.White,
                     ) {
@@ -360,7 +383,7 @@ fun SaveDetailScreen(
                 ) {
                     Surface(
                         modifier = Modifier.align(Alignment.Center),
-                        shape = RoundedCornerShape(50),
+                        shape = RoundedCornerShape(StashRadius.pill),
                         color = Color(0xCC121214),
                         contentColor = Color.White,
                     ) {
@@ -424,10 +447,52 @@ fun SaveDetailScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
+                    .padding(horizontal = StashSpacing.xl),
             ) {
-                Spacer(Modifier.height(10.dp))
-                SourceButton(save = save)
+                Spacer(Modifier.height(StashSpacing.sm))
+                val sourceUrl = save.sourceUrl?.trim().orEmpty()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(StashSpacing.xs),
+                ) {
+                    Box(
+                        modifier = Modifier.weight(1f),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        SourceButton(save = save)
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ReanalyzeButton(onClick = { onReanalyze(save.id) })
+                        CircleActionButton(
+                            icon = if (save.favourite) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                            description = if (save.favourite) "Remove from favourites" else "Add to favourites",
+                            tint = if (save.favourite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            onClick = { viewModel.setFavourite(save.id, !save.favourite) },
+                        )
+                        CircleActionButton(
+                            icon = Icons.Rounded.ContentCopy,
+                            description = "Copy title",
+                            onClick = {
+                                copyToClipboard(context, "title", save.title)
+                                Toast.makeText(context, "Title copied", Toast.LENGTH_SHORT).show()
+                            },
+                        )
+                        if (sourceUrl.isNotEmpty()) {
+                            CircleActionButton(
+                                icon = Icons.Rounded.Link,
+                                description = "Copy link",
+                                onClick = {
+                                    copyToClipboard(context, "link", sourceUrl)
+                                    Toast.makeText(context, "Link copied", Toast.LENGTH_SHORT).show()
+                                },
+                            )
+                        }
+                    }
+                }
 
                 if (videoError != null && videoPath == null && !videoLoading) {
                     Spacer(Modifier.height(12.dp))
@@ -437,19 +502,18 @@ fun SaveDetailScreen(
                     )
                 }
 
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(StashSpacing.md))
                 val collection = collections.firstOrNull { it.id == save.collectionId }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(StashSpacing.xs),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (save.type.isNotBlank()) {
                         TypeChip(save.type)
                     }
-                    ReanalyzeButton(onClick = { onReanalyze(save.id) })
                     CollectionChip(
                         collectionName = collection?.name,
                         onClick = { showMove = true },
@@ -458,14 +522,39 @@ fun SaveDetailScreen(
                         .map { it.trim() }
                         .filter { it.isNotEmpty() }
                         .forEach { tag -> TagPill(tag) }
+                    Surface(
+                        onClick = { showEditTags = true },
+                        shape = RoundedCornerShape(StashRadius.pill),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        border = MaterialTheme.colorScheme.subtleBorder,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = "Tags",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                            )
+                        }
+                    }
                 }
 
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(StashSpacing.xs))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { takeawaysExpanded = !takeawaysExpanded }
-                        .padding(vertical = 12.dp),
+                        .padding(vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
@@ -488,11 +577,15 @@ fun SaveDetailScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                AnimatedVisibility(visible = takeawaysExpanded) {
+                AnimatedVisibility(
+                    visible = takeawaysExpanded,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically(),
+                ) {
                     val takeaways = save.takeaways.split('\n').map { it.trim() }.filter { it.isNotEmpty() }
                     Column(
-                        modifier = Modifier.padding(bottom = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(bottom = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         if (takeaways.isEmpty()) {
                             Text(
@@ -527,34 +620,37 @@ fun SaveDetailScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(1.dp)
-                        .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+                        .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
                 )
 
                 val foundNames = save.foundEntityNames()
-                if (foundNames.isNotEmpty()) {
-                    Spacer(Modifier.height(18.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        foundNames.forEach { name ->
-                            val key = EntityKeys.of(name)
-                            val entity = entities.firstOrNull { it.entityKey == key }
-                            val count = saves.count { candidate ->
-                                candidate.foundEntityNames().any { EntityKeys.of(it) == key }
-                            }
-                            EntityCard(
-                                name = entity?.name ?: name,
-                                category = entity?.category?.takeIf { it.isNotBlank() }
-                                    ?: save.type.ifBlank { "Other" },
-                                coverUrl = entity?.coverUrl,
-                                saveCount = count,
-                                onClick = { onOpenEntity(key) },
-                            )
+                Spacer(Modifier.height(StashSpacing.xl))
+                Column(verticalArrangement = Arrangement.spacedBy(StashSpacing.sm)) {
+                    foundNames.forEach { name ->
+                        val key = EntityKeys.of(name)
+                        val entity = entities.firstOrNull { it.entityKey == key }
+                        val count = saves.count { candidate ->
+                            candidate.foundEntityNames().any { EntityKeys.of(it) == key }
                         }
+                        EntityCard(
+                            name = entity?.name ?: name,
+                            category = entity?.category?.takeIf { it.isNotBlank() }
+                                ?: save.type.ifBlank { "Other" },
+                            coverUrl = entity?.coverUrl,
+                            saveCount = count,
+                            onClick = { onOpenEntity(key) },
+                            modifier = Modifier.fillMaxWidth(),
+                            onMoreClick = { entityMenuName = name },
+                        )
                     }
+                    AddEntityCard(
+                        onClick = { entitySearchRequest = EntitySearchRequest.Add },
+                    )
                 }
 
                 val description = save.description.trim().ifEmpty { save.contentText.trim() }
                 if (description.isNotEmpty() && description != save.title) {
-                    Spacer(Modifier.height(22.dp))
+                    Spacer(Modifier.height(28.dp))
                     Text(
                         text = description.take(2000),
                         style = MaterialTheme.typography.bodyLarge,
@@ -562,7 +658,7 @@ fun SaveDetailScreen(
                     )
                 }
 
-                Spacer(Modifier.height(36.dp))
+                Spacer(Modifier.height(40.dp))
             }
         }
 
@@ -621,6 +717,10 @@ fun SaveDetailScreen(
                     showMenu = false
                     showEdit = true
                 },
+                onEditTags = {
+                    showMenu = false
+                    showEditTags = true
+                },
                 onMove = {
                     showMenu = false
                     showMove = true
@@ -676,7 +776,70 @@ fun SaveDetailScreen(
                 },
             )
         }
+        if (showEditTags) {
+            EditTagsDialog(
+                initialTags = save.tags.split('\n').map { it.trim() }.filter { it.isNotEmpty() },
+                onDismiss = { showEditTags = false },
+                onSave = { tags ->
+                    showEditTags = false
+                    viewModel.updateTags(save.id, tags)
+                },
+            )
+        }
+        val menuName = entityMenuName
+        if (menuName != null) {
+            EntitySaveActionsDialog(
+                entityName = menuName,
+                onChangeMatch = {
+                    entityMenuName = null
+                    entitySearchRequest = EntitySearchRequest.Change(menuName)
+                },
+                onRemove = {
+                    entityMenuName = null
+                    viewModel.removeEntityFromSave(save.id, menuName)
+                },
+                onDismiss = { entityMenuName = null },
+            )
+        }
+        val request = entitySearchRequest
+        if (request != null) {
+            val category = save.type.trim().ifBlank { "Other" }
+            when (request) {
+                EntitySearchRequest.Add -> EntitySearchDialog(
+                    title = "Add entity",
+                    category = category,
+                    initialQuery = "",
+                    onSearch = { query, callback -> viewModel.searchEntities(query, category, callback) },
+                    onPick = { candidate ->
+                        entitySearchRequest = null
+                        viewModel.addEntityToSave(save.id, candidate, category)
+                    },
+                    onDismiss = { entitySearchRequest = null },
+                )
+                is EntitySearchRequest.Change -> EntitySearchDialog(
+                    title = "Change match",
+                    category = category,
+                    initialQuery = request.oldName,
+                    onSearch = { query, callback -> viewModel.searchEntities(query, category, callback) },
+                    onPick = { candidate ->
+                        entitySearchRequest = null
+                        viewModel.changeEntityForSave(save.id, request.oldName, candidate, category)
+                    },
+                    onDismiss = { entitySearchRequest = null },
+                )
+            }
+        }
     }
+}
+
+private sealed interface EntitySearchRequest {
+    data object Add : EntitySearchRequest
+    data class Change(val oldName: String) : EntitySearchRequest
+}
+
+private fun copyToClipboard(context: Context, label: String, text: String) {
+    val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+    manager.setPrimaryClip(ClipData.newPlainText(label, text))
 }
 
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -736,9 +899,9 @@ private fun VideoErrorPanel(
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(StashRadius.media),
         color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+        border = MaterialTheme.colorScheme.cardBorder,
     ) {
         Row(
             modifier = Modifier.padding(start = 14.dp, end = 10.dp, top = 12.dp, bottom = 12.dp),
@@ -769,7 +932,7 @@ private fun VideoErrorPanel(
             Spacer(Modifier.width(10.dp))
             Surface(
                 onClick = onRetry,
-                shape = RoundedCornerShape(50),
+                shape = RoundedCornerShape(StashRadius.pill),
                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
                 contentColor = MaterialTheme.colorScheme.primary,
             ) {
@@ -875,16 +1038,18 @@ private fun SourceButton(save: SaveEntity) {
     if (url.isNotEmpty()) {
         Surface(
             onClick = { openExternalUrl(context, url) },
-            shape = RoundedCornerShape(50),
+            shape = RoundedCornerShape(StashRadius.pill),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             contentColor = MaterialTheme.colorScheme.onSurface,
+            border = MaterialTheme.colorScheme.subtleBorder,
             content = content,
         )
     } else {
         Surface(
-            shape = RoundedCornerShape(50),
+            shape = RoundedCornerShape(StashRadius.pill),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             contentColor = MaterialTheme.colorScheme.onSurface,
+            border = MaterialTheme.colorScheme.subtleBorder,
             content = content,
         )
     }
@@ -893,7 +1058,7 @@ private fun SourceButton(save: SaveEntity) {
 @Composable
 private fun TypeChip(type: String) {
     Surface(
-        shape = RoundedCornerShape(50),
+        shape = RoundedCornerShape(StashRadius.pill),
         color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
         contentColor = MaterialTheme.colorScheme.primary,
     ) {
@@ -919,35 +1084,152 @@ private fun TypeChip(type: String) {
 
 @Composable
 private fun ReanalyzeButton(onClick: () -> Unit) {
+    CircleActionButton(
+        icon = Icons.Rounded.Refresh,
+        description = "Reanalyze",
+        onClick = onClick,
+    )
+}
+
+@Composable
+private fun CircleActionButton(
+    icon: ImageVector,
+    description: String,
+    onClick: () -> Unit,
+    tint: Color = MaterialTheme.colorScheme.onSurface,
+) {
     Surface(
         onClick = onClick,
         modifier = Modifier.size(40.dp),
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+        contentColor = tint,
+        border = MaterialTheme.colorScheme.subtleBorder,
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
-                imageVector = Icons.Rounded.Refresh,
-                contentDescription = "Reanalyze",
-                modifier = Modifier.size(20.dp),
+                imageVector = icon,
+                contentDescription = description,
+                modifier = Modifier.size(19.dp),
             )
         }
     }
 }
 
 @Composable
+private fun AddEntityCard(onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(StashRadius.card),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = MaterialTheme.colorScheme.subtleBorder,
+    ) {
+        Row(
+            modifier = Modifier.padding(StashSpacing.md),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(StashSpacing.sm),
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                contentColor = MaterialTheme.colorScheme.primary,
+            ) {
+                Box(modifier = Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Add entity",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = "Search and attach another main subject",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditTagsDialog(
+    initialTags: List<String>,
+    onDismiss: () -> Unit,
+    onSave: (List<String>) -> Unit,
+) {
+    var text by rememberSaveable { mutableStateOf(initialTags.joinToString(", ")) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(StashRadius.sheet),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        title = {
+            Text(
+                text = "Edit tags",
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        },
+        text = {
+            Column {
+                Text(
+                    text = "Separate tags with commas.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(StashSpacing.sm))
+                StashTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    placeholder = "anime, action, favorite",
+                    label = "Tags",
+                    singleLine = false,
+                    minLines = 3,
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val tags = text.split(',', '\n').map { it.trim() }.filter { it.isNotEmpty() }
+                    onSave(tags)
+                },
+                shape = RoundedCornerShape(StashRadius.pill),
+            ) {
+                Text("Save", fontWeight = FontWeight.SemiBold)
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                shape = RoundedCornerShape(StashRadius.pill),
+            ) {
+                Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+    )
+}
+
+@Composable
 private fun CollectionChip(collectionName: String?, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(50),
+        shape = RoundedCornerShape(StashRadius.pill),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         contentColor = if (collectionName != null) {
             MaterialTheme.colorScheme.onSurface
         } else {
             MaterialTheme.colorScheme.onSurfaceVariant
         },
+        border = MaterialTheme.colorScheme.subtleBorder,
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
@@ -972,7 +1254,7 @@ private fun CollectionChip(collectionName: String?, onClick: () -> Unit) {
 @Composable
 private fun TagPill(tag: String) {
     Surface(
-        shape = RoundedCornerShape(50),
+        shape = RoundedCornerShape(StashRadius.pill),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
     ) {
@@ -991,6 +1273,7 @@ private fun SaveMenuSheet(
     save: SaveEntity,
     onDismiss: () -> Unit,
     onEdit: () -> Unit,
+    onEditTags: () -> Unit,
     onMove: () -> Unit,
     onReanalyze: () -> Unit,
     onShare: () -> Unit,
@@ -1003,7 +1286,7 @@ private fun SaveMenuSheet(
             initialValue = SheetValue.Hidden,
             enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
         ),
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        shape = RoundedCornerShape(topStart = StashRadius.sheet, topEnd = StashRadius.sheet),
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
         contentColor = MaterialTheme.colorScheme.onSurface,
         dragHandle = { BottomSheetDefaults.DragHandle(color = MaterialTheme.colorScheme.outline) },
@@ -1011,10 +1294,11 @@ private fun SaveMenuSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 18.dp, end = 18.dp, bottom = 26.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+                .padding(start = StashSpacing.lg, end = StashSpacing.lg, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(StashSpacing.xs),
         ) {
             SheetAction(label = "Edit", icon = Icons.Rounded.Edit, onClick = onEdit)
+            SheetAction(label = "Edit tags", icon = Icons.Rounded.Check, onClick = onEditTags)
             SheetAction(
                 label = if (save.collectionId == null) "Add to collection" else "Move collection",
                 icon = Icons.AutoMirrored.Rounded.DriveFileMove,

@@ -25,7 +25,10 @@ class EntityLookupWorker(
             var rounds = 0
             while (rounds < MAX_ROUNDS && app.repository.hasPendingEntityLookups()) {
                 retry = app.repository.lookupPendingEntities()
-                if (retry) break
+                if (retry) {
+                    app.aiSettings.rotateGeminiKey()
+                    break
+                }
                 rounds++
             }
             if (retry) Result.retry() else Result.success()

@@ -10,6 +10,9 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.stash.app.StashApplication
+import com.stash.app.data.db.SaveEntity
+import com.stash.app.data.settings.PromptDetailLevel
+import com.stash.app.notifications.AnalysisNotifier
 import kotlinx.coroutines.CancellationException
 import java.util.concurrent.TimeUnit
 
@@ -19,17 +22,16 @@ class AnalysisWorker(
 ) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result {
         val app = applicationContext as? StashApplication ?: return Result.success()
-        val settings = app.aiSettings.current()
-        if (settings.geminiKey.isBlank()) return Result.success()
         return try {
             var rounds = 0
             while (rounds < MAX_ROUNDS) {
                 val pending = app.repository.getPendingAnalysis()
                 if (pending.isEmpty()) return Result.success()
                 val existingTypes = app.repository.existingTypeTags()
+                val promptDetail = app.appPreferences.state.value.promptDetail
                 var retry = false
                 for (save in pending) {
-                    when (val outcome = app.analyzer.analyze(save, settings.geminiKey, settings.modelName, existingTypes)) {
+                    when (val outcome = analyzeWithFallback(app, save, existingTypes, promptDetail)) {
                         is AnalysisOutcome.Success -> app.repository.applyAnalysis(save, outcome.analysis)
                         is AnalysisOutcome.RateLimited -> {
                             app.repository.setWaitingMessageForSave(save.id, "Rate limited, will retry")
@@ -42,17 +44,15 @@ class AnalysisWorker(
                             break
                         }
                         is AnalysisOutcome.AuthOrConfigError -> {
-                            // Keep saves pending; the user needs to fix the key or model in Settings.
                             app.repository.setWaitingMessageForAllPending(
                                 outcome.message.ifBlank { "Check the API key and model" },
                             )
                             return Result.success()
                         }
                         is AnalysisOutcome.PermanentError -> {
-                            app.repository.markAnalysisFailed(
-                                save.id,
-                                outcome.message.ifBlank { "AI could not analyze this save" },
-                            )
+                            val message = outcome.message.ifBlank { "AI could not analyze this save" }
+                            app.repository.markAnalysisFailed(save.id, message)
+                            AnalysisNotifier.notifyFailure(app, save.id, save.title, message)
                         }
                     }
                 }
@@ -65,6 +65,46 @@ class AnalysisWorker(
         } catch (e: Exception) {
             Result.retry()
         }
+    }
+
+    private suspend fun analyzeWithFallback(
+        app: StashApplication,
+        save: SaveEntity,
+        existingTypes: List<String>,
+        promptDetail: PromptDetailLevel,
+    ): AnalysisOutcome {
+        val initial = app.aiSettings.current()
+        val keys = initial.geminiKeys.ifEmpty { listOf(initial.geminiKey) }.filter { it.isNotBlank() }
+        if (keys.isEmpty()) return AnalysisOutcome.AuthOrConfigError("Add a Gemini API key in Settings.")
+        val primaryModel = initial.modelName.trim().ifBlank { app.aiSettings.modelName() }
+        val models = buildList {
+            add(primaryModel)
+            val fallback = initial.fallbackModel.trim()
+            if (fallback.isNotEmpty() && !fallback.equals(primaryModel, ignoreCase = true)) add(fallback)
+        }.distinctBy { it.lowercase() }
+        var last: AnalysisOutcome = AnalysisOutcome.AuthOrConfigError("No model configured")
+        for (model in models) {
+            for (key in keys) {
+                val outcome = app.analyzer.analyze(save, key, model, existingTypes, promptDetail)
+                if (outcome is AnalysisOutcome.Success) return outcome
+                last = outcome
+                if (outcome is AnalysisOutcome.TransientError || outcome is AnalysisOutcome.PermanentError) {
+                    return outcome
+                }
+                if (outcome is AnalysisOutcome.AuthOrConfigError && !isModelError(outcome.message)) {
+                    continue
+                }
+                // Rate limited or model unavailable: try the next key, then the fallback model.
+            }
+        }
+        if (last is AnalysisOutcome.RateLimited) app.aiSettings.rotateGeminiKey()
+        return last
+    }
+
+    private fun isModelError(message: String): Boolean {
+        val lower = message.lowercase()
+        return lower.contains("model") || lower.contains("not found") ||
+            lower.contains("no longer available") || lower.contains("not supported")
     }
 
     private companion object {

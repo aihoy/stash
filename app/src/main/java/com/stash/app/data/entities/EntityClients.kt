@@ -65,11 +65,23 @@ private fun scoreText(value: Double?, suffix: String): String {
     return String.format(Locale.US, "%.1f", clean) + suffix
 }
 
+private fun JSONObject.cleanString(key: String): String {
+    if (!has(key) || isNull(key)) return ""
+    val value = optString(key).trim()
+    return value.takeUnless { it.equals("null", ignoreCase = true) || it.equals("undefined", ignoreCase = true) }.orEmpty()
+}
+
+private fun JSONArray.cleanString(index: Int): String {
+    if (index !in 0 until length() || isNull(index)) return ""
+    val value = optString(index).trim()
+    return value.takeUnless { it.equals("null", ignoreCase = true) || it.equals("undefined", ignoreCase = true) }.orEmpty()
+}
+
 private fun joinGenres(item: JSONObject): String {
     val genres = item.optJSONArray("genres") ?: return ""
     val names = mutableListOf<String>()
     for (index in 0 until genres.length()) {
-        val name = genres.optJSONObject(index)?.optString("name")?.trim().orEmpty()
+        val name = genres.optJSONObject(index)?.cleanString("name")?.trim().orEmpty()
         if (name.isNotEmpty()) names += name
     }
     return names.joinToString(", ")
@@ -101,6 +113,31 @@ object AniListClient {
         val candidate: EntityCandidate,
         val titles: List<String>,
     )
+
+    /** Manual entity search: returns matching candidates without picking one. */
+    suspend fun search(name: String, category: String): List<EntityCandidate> = withContext(Dispatchers.IO) {
+        val mediaType = if (category.trim().equals("Anime", ignoreCase = true)) "ANIME" else "MANGA"
+        val body = JSONObject()
+            .put("query", QUERY)
+            .put("variables", JSONObject().put("search", name).put("type", mediaType))
+            .toString()
+        val response = ProviderHttp.post(URL, body, mapOf("Content-Type" to "application/json; charset=utf-8"))
+            ?: return@withContext emptyList()
+        if (response.code != 200) return@withContext emptyList()
+        val parsed = try {
+            val root = JSONObject(response.body)
+            val media = root.optJSONObject("data")?.optJSONObject("Page")?.optJSONArray("media")
+                ?: return@withContext emptyList()
+            buildList {
+                for (index in 0 until media.length()) {
+                    media.optJSONObject(index)?.let { item -> parseItem(item) }?.candidate?.let(::add)
+                }
+            }
+        } catch (e: Exception) {
+            emptyList()
+        }
+        parsed.take(8)
+    }
 
     suspend fun lookup(name: String, category: String): LookupOutcome = withContext(Dispatchers.IO) {
         val mediaType = if (category.trim().equals("Anime", ignoreCase = true)) "ANIME" else "MANGA"
@@ -138,26 +175,26 @@ object AniListClient {
     private fun parseItem(item: JSONObject): Parsed? {
         val id = item.optInt("id")
         val title = item.optJSONObject("title")
-        val romaji = title?.optString("romaji")?.trim().orEmpty()
-        val english = title?.optString("english")?.trim().orEmpty()
-        val native = title?.optString("native")?.trim().orEmpty()
+        val romaji = title?.cleanString("romaji")?.trim().orEmpty()
+        val english = title?.cleanString("english")?.trim().orEmpty()
+        val native = title?.cleanString("native")?.trim().orEmpty()
         val display = english.ifEmpty { romaji }.ifEmpty { native }
         if (id <= 0 || display.isEmpty()) return null
         val synonyms = mutableListOf<String>()
         item.optJSONArray("synonyms")?.let { array ->
             for (index in 0 until array.length()) {
-                array.optString(index).trim().takeIf { it.isNotEmpty() }?.let(synonyms::add)
+                array.cleanString(index).trim().takeIf { it.isNotEmpty() }?.let(synonyms::add)
             }
         }
         val titles = listOf(romaji, english, native).filter { it.isNotEmpty() } + synonyms
         val cover = item.optJSONObject("coverImage")
-        val coverUrl = cover?.optString("extraLarge")?.ifBlank { null }
-            ?: cover?.optString("large").orEmpty()
+        val coverUrl = cover?.cleanString("extraLarge")?.ifBlank { null }
+            ?: cover?.cleanString("large").orEmpty()
         val year = item.optJSONObject("startDate")?.optInt("year", 0)
             ?.takeIf { it > 0 }?.toString().orEmpty()
         val scoreValue = item.optInt("averageScore", 0).takeIf { it > 0 }?.toString().orEmpty()
         val score = if (scoreValue.isNotEmpty()) "$scoreValue/100" else ""
-        val format = item.optString("format").trim()
+        val format = item.cleanString("format").trim()
         val subtitle = listOf(format, year, score).filter { it.isNotEmpty() }.joinToString(" · ")
         val candidate = EntityCandidate(
             id = id.toString(),
@@ -166,9 +203,9 @@ object AniListClient {
             coverUrl = coverUrl,
             subtitle = subtitle.ifEmpty { "AniList" },
             genres = genresFrom(item.optJSONArray("genres")),
-            synopsis = cleanSynopsis(item.optString("description")),
+            synopsis = cleanSynopsis(item.cleanString("description")),
             score = score,
-            link = item.optString("siteUrl").trim(),
+            link = item.cleanString("siteUrl").trim(),
         )
         return Parsed(candidate, titles)
     }
@@ -177,7 +214,7 @@ object AniListClient {
         if (array == null) return ""
         val names = mutableListOf<String>()
         for (index in 0 until array.length()) {
-            array.optString(index).trim().takeIf { it.isNotEmpty() }?.let(names::add)
+            array.cleanString(index).trim().takeIf { it.isNotEmpty() }?.let(names::add)
         }
         return names.joinToString(", ")
     }
@@ -230,6 +267,34 @@ object TmdbClient {
     }
 
     private data class Parsed(val candidate: EntityCandidate, val titles: List<String>)
+
+    /** Manual entity search for films/series. */
+    suspend fun search(name: String, category: String, key: String): List<EntityCandidate> = withContext(Dispatchers.IO) {
+        val tv = category.trim().equals("Series", ignoreCase = true)
+        val path = if (tv) "/3/search/tv" else "/3/search/movie"
+        val response = get(
+            path,
+            key,
+            mapOf(
+                "query" to name,
+                "include_adult" to "false",
+                "language" to "en-US",
+                "page" to "1",
+            ),
+        ) ?: return@withContext emptyList()
+        if (response.code != 200) return@withContext emptyList()
+        try {
+            val results = JSONObject(response.body).optJSONArray("results") ?: return@withContext emptyList()
+            buildList {
+                for (index in 0 until results.length()) {
+                    results.optJSONObject(index)?.let { parseItem(it, tv) }?.candidate?.let(::add)
+                    if (size >= 8) break
+                }
+            }
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
 
     suspend fun lookup(name: String, category: String, key: String): LookupOutcome = withContext(Dispatchers.IO) {
         val tv = category.trim().equals("Series", ignoreCase = true)
@@ -294,16 +359,16 @@ object TmdbClient {
         }
         val details = try {
             val item = JSONObject(response.body)
-            val title = item.optString("title").trim().ifEmpty { item.optString("name").trim() }
+            val title = item.cleanString("title").trim().ifEmpty { item.cleanString("name").trim() }
             if (title.isEmpty()) null else {
-                val date = item.optString("release_date").ifEmpty { item.optString("first_air_date") }
+                val date = item.cleanString("release_date").ifEmpty { item.cleanString("first_air_date") }
                 val details = EntityDetails(
                     providerId = id,
                     name = title,
-                    coverUrl = posterUrl(item.optString("poster_path")),
+                    coverUrl = posterUrl(item.cleanString("poster_path")),
                     year = yearFromDate(date),
                     genres = joinGenres(item),
-                    synopsis = cleanSynopsis(item.optString("overview")),
+                    synopsis = cleanSynopsis(item.cleanString("overview")),
                     score = scoreText(item.optDouble("vote_average", 0.0), "/10"),
                     link = webLink(tv, id),
                 )
@@ -320,12 +385,12 @@ object TmdbClient {
     private fun parseItem(item: JSONObject, tv: Boolean): Parsed? {
         val id = item.optInt("id")
         if (id <= 0) return null
-        val title = item.optString("title").trim().ifEmpty { item.optString("name").trim() }
-        val original = item.optString("original_title").trim().ifEmpty { item.optString("original_name").trim() }
+        val title = item.cleanString("title").trim().ifEmpty { item.cleanString("name").trim() }
+        val original = item.cleanString("original_title").trim().ifEmpty { item.cleanString("original_name").trim() }
         val display = title.ifEmpty { original }
         if (display.isEmpty()) return null
         val year = yearFromDate(
-            item.optString("release_date").ifEmpty { item.optString("first_air_date") },
+            item.cleanString("release_date").ifEmpty { item.cleanString("first_air_date") },
         )
         val score = scoreText(item.optDouble("vote_average", 0.0), "/10")
         val categoryLabel = if (tv) "Series" else "Film"
@@ -334,9 +399,9 @@ object TmdbClient {
             id = id.toString(),
             name = display,
             year = year,
-            coverUrl = posterUrl(item.optString("poster_path")),
+            coverUrl = posterUrl(item.cleanString("poster_path")),
             subtitle = subtitle,
-            synopsis = cleanSynopsis(item.optString("overview")),
+            synopsis = cleanSynopsis(item.cleanString("overview")),
             score = score,
             link = webLink(tv, id.toString()),
         )
@@ -381,6 +446,24 @@ object RawgClient {
 
     private data class Parsed(val candidate: EntityCandidate, val titles: List<String>)
 
+    /** Manual entity search for games. */
+    suspend fun search(name: String, key: String): List<EntityCandidate> = withContext(Dispatchers.IO) {
+        val response = get("/games", key, mapOf("search" to name, "page_size" to "8"))
+            ?: return@withContext emptyList()
+        if (response.code != 200) return@withContext emptyList()
+        try {
+            val results = JSONObject(response.body).optJSONArray("results") ?: return@withContext emptyList()
+            buildList {
+                for (index in 0 until results.length()) {
+                    results.optJSONObject(index)?.let(::parseItem)?.candidate?.let(::add)
+                    if (size >= 8) break
+                }
+            }
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
     suspend fun lookup(name: String, key: String): LookupOutcome = withContext(Dispatchers.IO) {
         val response = get("/games", key, mapOf("search" to name, "page_size" to "8"))
             ?: return@withContext LookupOutcome.Retry
@@ -424,16 +507,16 @@ object RawgClient {
         }
         val details = try {
             val item = JSONObject(response.body)
-            val name = item.optString("name").trim()
+            val name = item.cleanString("name").trim()
             if (name.isEmpty()) null else {
-                val slug = item.optString("slug").trim()
+                val slug = item.cleanString("slug").trim()
                 EntityDetails(
                     providerId = id,
                     name = name,
-                    coverUrl = item.optString("background_image").trim(),
-                    year = yearFromDate(item.optString("released")),
+                    coverUrl = item.cleanString("background_image").trim(),
+                    year = yearFromDate(item.cleanString("released")),
                     genres = joinGenres(item),
-                    synopsis = cleanSynopsis(item.optString("description_raw")),
+                    synopsis = cleanSynopsis(item.cleanString("description_raw")),
                     score = scoreText(item.optDouble("rating", 0.0), "/5"),
                     link = if (slug.isNotEmpty()) "$WEB_BASE/$slug" else "",
                 )
@@ -448,10 +531,10 @@ object RawgClient {
 
     private fun parseItem(item: JSONObject): Parsed? {
         val id = item.optInt("id")
-        val name = item.optString("name").trim()
+        val name = item.cleanString("name").trim()
         if (id <= 0 || name.isEmpty()) return null
-        val slug = item.optString("slug").trim()
-        val year = yearFromDate(item.optString("released"))
+        val slug = item.cleanString("slug").trim()
+        val year = yearFromDate(item.cleanString("released"))
         val score = scoreText(item.optDouble("rating", 0.0), "/5")
         val ratingCount = item.optInt("ratings_count", 0)
         val subtitle = listOf(
@@ -463,7 +546,7 @@ object RawgClient {
             id = id.toString(),
             name = name,
             year = year,
-            coverUrl = item.optString("background_image").trim(),
+            coverUrl = item.cleanString("background_image").trim(),
             subtitle = subtitle,
             genres = joinGenres(item),
             score = score,
@@ -515,20 +598,20 @@ object GitHubClient {
     private data class Parsed(val candidate: EntityCandidate, val titles: List<String>)
 
     private fun parseItem(item: JSONObject): Parsed? {
-        val fullName = item.optString("full_name").trim()
+        val fullName = item.cleanString("full_name").trim()
         if (fullName.isEmpty()) return null
         val repoName = fullName.substringAfter('/')
-        val year = yearFromDate(item.optString("created_at"))
+        val year = yearFromDate(item.cleanString("created_at"))
         val stars = item.optInt("stargazers_count", 0)
         val score = if (stars > 0) "$stars stars" else ""
-        val language = item.optString("language").trim().takeIf { it != "null" }.orEmpty()
+        val language = item.cleanString("language").trim().takeIf { it != "null" }.orEmpty()
         val subtitle = listOf("Software", language, score).filter { it.isNotEmpty() }.joinToString(" · ")
         val genres = buildList {
             if (language.isNotEmpty()) add(language)
             item.optJSONArray("topics")?.let { topics ->
                 val limit = minOf(topics.length(), 5)
                 for (index in 0 until limit) {
-                    topics.optString(index).trim().takeIf { it.isNotEmpty() }?.let(::add)
+                    topics.cleanString(index).trim().takeIf { it.isNotEmpty() }?.let(::add)
                 }
             }
         }.distinct().joinToString(", ")
@@ -536,12 +619,12 @@ object GitHubClient {
             id = item.optInt("id").toString(),
             name = fullName,
             year = year,
-            coverUrl = item.optJSONObject("owner")?.optString("avatar_url").orEmpty(),
+            coverUrl = item.optJSONObject("owner")?.cleanString("avatar_url").orEmpty(),
             subtitle = subtitle,
             genres = genres,
-            synopsis = cleanSynopsis(item.optString("description")),
+            synopsis = cleanSynopsis(item.cleanString("description")),
             score = score,
-            link = item.optString("html_url").trim(),
+            link = item.cleanString("html_url").trim(),
         )
         return Parsed(candidate, listOf(fullName, repoName))
     }

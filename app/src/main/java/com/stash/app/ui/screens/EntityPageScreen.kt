@@ -1,6 +1,7 @@
 package com.stash.app.ui.screens
 
 import android.net.Uri
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -27,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -36,6 +38,10 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -51,16 +57,23 @@ import com.stash.app.data.db.EntityKeys
 import com.stash.app.data.entities.EntityCandidates
 import com.stash.app.data.entities.providerAttribution
 import com.stash.app.data.entities.providerLabel
+import com.stash.app.ui.StashViewModel
 import com.stash.app.ui.components.EntityCover
 import com.stash.app.ui.components.SaveCard
 import com.stash.app.ui.components.categoryIcon
 import com.stash.app.ui.components.openExternalUrl
+import com.stash.app.ui.theme.StashMotion
+import com.stash.app.ui.theme.StashRadius
+import com.stash.app.ui.theme.StashSpacing
+import com.stash.app.ui.theme.cardBorder
+import com.stash.app.ui.theme.subtleBorder
 
 @Composable
 fun EntityPageScreen(
     entityKey: String,
     saves: List<SaveEntity>,
     entities: List<EntityEntity>,
+    viewModel: StashViewModel,
     onBack: () -> Unit,
     onOpenSave: (SaveEntity) -> Unit,
     onPickCandidate: (String, String) -> Unit,
@@ -68,6 +81,9 @@ fun EntityPageScreen(
     modifier: Modifier = Modifier,
 ) {
     val entity = entities.firstOrNull { it.entityKey == entityKey }
+    var showActions by remember(entityKey) { mutableStateOf(false) }
+    var showChangeSearch by remember(entityKey) { mutableStateOf(false) }
+    var showMerge by remember(entityKey) { mutableStateOf(false) }
     val relatedSaves = saves.filter { save ->
         save.foundEntityNames().any { EntityKeys.of(it) == entityKey }
     }
@@ -82,18 +98,27 @@ fun EntityPageScreen(
             .fillMaxSize()
             .statusBarsPadding()
             .navigationBarsPadding(),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 36.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        verticalItemSpacing = 16.dp,
+        contentPadding = PaddingValues(
+            start = StashSpacing.lg,
+            end = StashSpacing.lg,
+            top = StashSpacing.sm,
+            bottom = 40.dp,
+        ),
+        horizontalArrangement = Arrangement.spacedBy(StashSpacing.md),
+        verticalItemSpacing = StashSpacing.lg,
     ) {
         item(span = StaggeredGridItemSpan.FullLine) {
-            Box(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Surface(
                     onClick = onBack,
                     modifier = Modifier.size(44.dp),
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     contentColor = MaterialTheme.colorScheme.onSurface,
+                    border = MaterialTheme.colorScheme.cardBorder,
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
@@ -101,6 +126,25 @@ fun EntityPageScreen(
                             contentDescription = "Back",
                             modifier = Modifier.size(22.dp),
                         )
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                if (entity != null) {
+                    Surface(
+                        onClick = { showActions = true },
+                        modifier = Modifier.size(44.dp),
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        border = MaterialTheme.colorScheme.cardBorder,
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = "Entity actions",
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -150,6 +194,60 @@ fun EntityPageScreen(
             }
         }
     }
+
+    val current = entity
+    if (current != null) {
+        if (showActions) {
+            EntityPageActionsDialog(
+                entityName = current.name,
+                onChangeMatch = {
+                    showActions = false
+                    showChangeSearch = true
+                },
+                onMerge = {
+                    showActions = false
+                    showMerge = true
+                },
+                onRemove = {
+                    showActions = false
+                    viewModel.removeEntityEverywhere(current.entityKey)
+                    onBack()
+                },
+                onDismiss = { showActions = false },
+            )
+        }
+        if (showChangeSearch) {
+            EntitySearchDialog(
+                title = "Change match",
+                category = current.category,
+                initialQuery = current.rawName.ifBlank { current.name },
+                onSearch = { query, callback ->
+                    viewModel.searchEntities(query, current.category, callback)
+                },
+                onPick = { candidate ->
+                    showChangeSearch = false
+                    viewModel.changeEntityEverywhere(current.entityKey, candidate, current.category) { ok ->
+                        if (ok) onBack()
+                    }
+                },
+                onDismiss = { showChangeSearch = false },
+            )
+        }
+        if (showMerge) {
+            MergeEntityDialog(
+                sourceKey = current.entityKey,
+                sourceName = current.name,
+                entities = entities,
+                onPick = { target ->
+                    showMerge = false
+                    viewModel.mergeEntities(current.entityKey, target.entityKey) { ok ->
+                        if (ok) onBack()
+                    }
+                },
+                onDismiss = { showMerge = false },
+            )
+        }
+    }
 }
 
 @Composable
@@ -159,17 +257,17 @@ private fun EntityHeader(
     onRetry: (String) -> Unit,
     onOpenLink: (String) -> Unit,
 ) {
-    Column {
+    Column(modifier = Modifier.animateContentSize(animationSpec = StashMotion.standardSpec())) {
         Row(verticalAlignment = Alignment.Top) {
             EntityCover(
                 coverUrl = entity.coverUrl.takeIf { entity.status == EntityStatus.RESOLVED },
                 category = entity.category,
                 modifier = Modifier
-                    .width(116.dp)
-                    .height(160.dp),
-                cornerRadius = 22,
+                    .width(118.dp)
+                    .height(162.dp),
+                cornerRadius = 20,
             )
-            Spacer(Modifier.width(16.dp))
+            Spacer(Modifier.width(StashSpacing.lg))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = entity.name,
@@ -281,7 +379,105 @@ private fun EntityHeader(
                 onOpenLink = onOpenLink,
             )
         }
+        val externalLinks = externalEntityLinks(entity)
+        if (externalLinks.isNotEmpty()) {
+            Spacer(Modifier.height(StashSpacing.xl))
+            Text(
+                text = "FIND IT ON",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                letterSpacing = 1.6.sp,
+            )
+            Spacer(Modifier.height(StashSpacing.xs))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(StashSpacing.xs),
+                verticalArrangement = Arrangement.spacedBy(StashSpacing.xs),
+            ) {
+                externalLinks.forEach { (label, url) ->
+                    Surface(
+                        onClick = { onOpenLink(url) },
+                        shape = RoundedCornerShape(StashRadius.pill),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        border = MaterialTheme.colorScheme.subtleBorder,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                            )
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
+}
+
+private fun externalEntityLinks(entity: EntityEntity): List<Pair<String, String>> {
+    val name = entity.name.trim().ifBlank { entity.rawName.trim() }
+    if (name.isEmpty()) return emptyList()
+    val encoded = Uri.encode(name)
+    val links = mutableListOf<Pair<String, String>>()
+    fun add(label: String, url: String) {
+        if (url.isNotBlank() && links.none { it.first == label }) links += label to url
+    }
+    val category = entity.category.trim().lowercase()
+    val link = entity.link.trim()
+    when {
+        category.contains("manga") || category.contains("manhwa") || category.contains("manhua") -> {
+            add(
+                "AniList",
+                link.takeIf { it.contains("anilist.co", ignoreCase = true) }
+                    ?: "https://anilist.co/search/manga?search=$encoded",
+            )
+            add("MyAnimeList", "https://myanimelist.net/search/all?q=$encoded")
+            add("MangaDex", "https://mangadex.org/search?q=$encoded")
+        }
+        category.contains("anime") -> {
+            add(
+                "AniList",
+                link.takeIf { it.contains("anilist.co", ignoreCase = true) }
+                    ?: "https://anilist.co/search/anime?search=$encoded",
+            )
+            add("MyAnimeList", "https://myanimelist.net/search/all?q=$encoded")
+        }
+        category == "film" || category == "movie" || category == "series" || category == "tv series" -> {
+            add(
+                "TMDB",
+                link.takeIf { it.contains("themoviedb.org", ignoreCase = true) }
+                    ?: "https://www.themoviedb.org/search?query=$encoded",
+            )
+            add("IMDb", "https://www.imdb.com/find/?q=$encoded")
+        }
+        category == "game" || category == "games" -> {
+            add(
+                "RAWG",
+                link.takeIf { it.contains("rawg.io", ignoreCase = true) }
+                    ?: "https://rawg.io/search?query=$encoded",
+            )
+            add("Steam", "https://store.steampowered.com/search/?term=$encoded")
+        }
+        category == "software" || category == "coding" || category.contains("app") ||
+            category.contains("software") || category.contains("developer") -> {
+            add("Search GitHub", "https://github.com/search?q=$encoded&type=repositories")
+        }
+        category == "product" -> {
+            add("Google Shopping", "https://www.google.com/search?q=$encoded&tbm=shop")
+        }
+    }
+    return links
 }
 
 private fun browserSearchUrl(entity: EntityEntity): String {
@@ -354,14 +550,14 @@ private fun ResolvedInfo(entity: EntityEntity, onOpenLink: (String) -> Unit) {
     }
     val genres = entity.genres.split(',').map { it.trim() }.filter { it.isNotEmpty() }
     if (genres.isNotEmpty()) {
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(StashSpacing.sm))
         FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(StashSpacing.xs),
+            verticalArrangement = Arrangement.spacedBy(StashSpacing.xs),
         ) {
             genres.forEach { genre ->
                 Surface(
-                    shape = RoundedCornerShape(50),
+                    shape = RoundedCornerShape(StashRadius.pill),
                     color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
                     contentColor = MaterialTheme.colorScheme.primary,
                 ) {
@@ -375,26 +571,26 @@ private fun ResolvedInfo(entity: EntityEntity, onOpenLink: (String) -> Unit) {
         }
     }
     if (entity.synopsis.isNotBlank()) {
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(StashSpacing.lg))
         Text(
             text = "ABOUT",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            letterSpacing = 1.4.sp,
+            letterSpacing = 1.6.sp,
         )
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(StashSpacing.xs))
         Text(
             text = entity.synopsis,
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
-    Spacer(Modifier.height(18.dp))
+    Spacer(Modifier.height(StashSpacing.lg))
     if (entity.link.isNotBlank()) {
         Button(
             onClick = { onOpenLink(entity.link) },
-            shape = RoundedCornerShape(50),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+            shape = RoundedCornerShape(StashRadius.pill),
+            contentPadding = PaddingValues(horizontal = 22.dp, vertical = 12.dp),
         ) {
             Text(
                 text = if (entity.provider == "official") linkButtonLabel(entity.link) else "Open link",
@@ -453,23 +649,23 @@ private fun CandidatePicker(
             Surface(
                 onClick = { onPickCandidate(entity.entityKey, candidate.id) },
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(StashRadius.card),
                 color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                border = MaterialTheme.colorScheme.cardBorder,
             ) {
                 Row(
-                    modifier = Modifier.padding(10.dp),
+                    modifier = Modifier.padding(StashSpacing.sm),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     EntityCover(
                         coverUrl = candidate.coverUrl,
                         category = entity.category,
                         modifier = Modifier
-                            .width(48.dp)
-                            .height(64.dp),
-                        cornerRadius = 12,
+                            .width(50.dp)
+                            .height(68.dp),
+                        cornerRadius = 14,
                     )
-                    Spacer(Modifier.width(12.dp))
+                    Spacer(Modifier.width(StashSpacing.sm))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = candidate.name,
@@ -510,15 +706,16 @@ private fun StatusWithRetry(
         Spacer(Modifier.height(12.dp))
         Surface(
             onClick = { onRetry(entityKey) },
-            shape = RoundedCornerShape(50),
+            shape = RoundedCornerShape(StashRadius.pill),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             contentColor = MaterialTheme.colorScheme.onSurface,
+            border = MaterialTheme.colorScheme.subtleBorder,
         ) {
             Text(
                 text = "Try again",
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
             )
         }
     }

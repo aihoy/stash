@@ -1,9 +1,10 @@
 package com.stash.app.ui.components
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -15,6 +16,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -23,6 +25,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.stash.app.ui.theme.StashMotion
+import com.stash.app.ui.theme.StashRadius
+import com.stash.app.ui.theme.subtleBorder
+import com.stash.app.ui.theme.pressScale
 
 @Composable
 fun <T> PillSegmentedControl(
@@ -35,8 +41,9 @@ fun <T> PillSegmentedControl(
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(50),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(StashRadius.pill),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = MaterialTheme.colorScheme.subtleBorder,
     ) {
         Row(
             modifier = if (fillWidth) Modifier.fillMaxWidth().padding(4.dp) else Modifier.padding(4.dp),
@@ -44,22 +51,29 @@ fun <T> PillSegmentedControl(
         ) {
             options.forEach { option ->
                 val isSelected = option == selected
+                val interactionSource = remember { MutableInteractionSource() }
                 val containerColor by animateColorAsState(
                     targetValue = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                    animationSpec = tween(240),
+                    animationSpec = StashMotion.standardSpec(),
                     label = "pillContainer",
                 )
                 val contentColor by animateColorAsState(
                     targetValue = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    animationSpec = tween(240),
+                    animationSpec = StashMotion.standardSpec(),
                     label = "pillContent",
                 )
                 Box(
                     modifier = (if (fillWidth) Modifier.weight(1f) else Modifier)
-                        .clip(RoundedCornerShape(50))
+                        .pressScale(interactionSource)
+                        .clip(RoundedCornerShape(StashRadius.pill))
                         .background(containerColor)
-                        .clickable(role = Role.Tab, onClick = { onSelect(option) })
-                        .padding(horizontal = 22.dp, vertical = 10.dp),
+                        .clickable(
+                            interactionSource = interactionSource,
+                            indication = LocalIndication.current,
+                            role = Role.Tab,
+                            onClick = { onSelect(option) },
+                        )
+                        .padding(horizontal = if (fillWidth) 8.dp else 22.dp, vertical = 10.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(

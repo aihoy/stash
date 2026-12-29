@@ -37,6 +37,10 @@ class IdentifyWorker(
                         IdentifyOutcome.NotFound -> app.repository.markWorkIdentificationTried(save.id)
                         is IdentifyOutcome.AuthOrConfigError -> return Result.success()
                         is IdentifyOutcome.RateLimited -> {
+                            if (app.aiSettings.rotateGeminiKey()) {
+                                retry = true
+                                break
+                            }
                             // Search grounding is not always available on free-tier models; don't
                             // loop forever on quota errors. Reanalyzing the save retries later.
                             app.repository.markWorkIdentificationTried(save.id)

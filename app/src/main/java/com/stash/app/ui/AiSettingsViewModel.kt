@@ -37,7 +37,9 @@ import kotlinx.coroutines.launch
 
 data class AiSettingsUiState(
     val apiKey: String = "",
+    val additionalKeys: String = "",
     val model: String = AiSettingsStore.DEFAULT_MODEL,
+    val fallbackModel: String = AiSettingsStore.DEFAULT_FALLBACK_MODEL,
     val testing: Boolean = false,
     val testMessage: String? = null,
     val testOk: Boolean = false,
@@ -67,27 +69,56 @@ class AiSettingsViewModel(
     private val alboImporter: AlboImporter,
 ) : ViewModel() {
     private val client = GeminiClient()
+    private val initialKeys = store.geminiKeys()
     private val _state = MutableStateFlow(
         AiSettingsUiState(
-            apiKey = store.geminiKey(),
+            apiKey = initialKeys.firstOrNull().orEmpty(),
+            additionalKeys = initialKeys.drop(1).joinToString("\n"),
             model = store.modelName(),
+            fallbackModel = store.fallbackModel(),
             tmdbKey = providerKeys.tmdbKey(),
             rawgKey = providerKeys.rawgKey(),
         ),
     )
     val state: StateFlow<AiSettingsUiState> = _state.asStateFlow()
     private var keySaveJob: Job? = null
+    private var additionalKeysSaveJob: Job? = null
     private var modelSaveJob: Job? = null
+    private var fallbackSaveJob: Job? = null
     private var tmdbSaveJob: Job? = null
     private var rawgSaveJob: Job? = null
+
+    private fun combinedKeys(primary: String, additional: String): List<String> =
+        (listOf(primary) + additional.lines()).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
 
     fun onKeyChange(value: String) {
         _state.update { it.copy(apiKey = value, testMessage = null, testOk = false) }
         keySaveJob?.cancel()
         keySaveJob = viewModelScope.launch {
             delay(600)
-            store.setGeminiKey(value)
-            if (value.isNotBlank()) retryAndSchedule()
+            val keys = combinedKeys(value, _state.value.additionalKeys)
+            store.setGeminiKeys(keys)
+            if (keys.isNotEmpty()) retryAndSchedule()
+        }
+    }
+
+    fun onAdditionalKeysChange(value: String) {
+        _state.update { it.copy(additionalKeys = value, testMessage = null, testOk = false) }
+        additionalKeysSaveJob?.cancel()
+        additionalKeysSaveJob = viewModelScope.launch {
+            delay(600)
+            val keys = combinedKeys(_state.value.apiKey, value)
+            store.setGeminiKeys(keys)
+            if (keys.isNotEmpty()) retryAndSchedule()
+        }
+    }
+
+    fun onFallbackModelChange(value: String) {
+        _state.update { it.copy(fallbackModel = value, testMessage = null, testOk = false) }
+        fallbackSaveJob?.cancel()
+        fallbackSaveJob = viewModelScope.launch {
+            delay(500)
+            store.setFallbackModel(value)
         }
     }
 
@@ -117,14 +148,19 @@ class AiSettingsViewModel(
             _state.update { it.copy(testMessage = "Paste your Gemini API key first.", testOk = false) }
             return
         }
+        val keys = combinedKeys(key, _state.value.additionalKeys)
         keySaveJob?.cancel()
-        store.setGeminiKey(key)
+        additionalKeysSaveJob?.cancel()
+        store.setGeminiKeys(keys)
+        store.resetActiveGeminiKey()
         store.setModelName(model)
+        store.setFallbackModel(_state.value.fallbackModel)
         _state.update { it.copy(testing = true, testMessage = null, testOk = false) }
         viewModelScope.launch {
             when (val result = client.testKey(key, model)) {
                 KeyTestResult.Success -> {
-                    _state.update { it.copy(testing = false, testMessage = "Key works with $model", testOk = true) }
+                    val suffix = if (keys.size > 1) " (${keys.size} keys saved, first key works)" else ""
+                    _state.update { it.copy(testing = false, testMessage = "Key works with $model$suffix", testOk = true) }
                     retryAndSchedule()
                 }
                 is KeyTestResult.Failure -> {

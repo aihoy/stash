@@ -12,8 +12,10 @@ import com.stash.app.data.StashRepository
 import com.stash.app.data.ai.AnalysisScheduler
 import com.stash.app.data.db.CollectionEntity
 import com.stash.app.data.fetch.ContentFetchScheduler
+import com.stash.app.data.settings.AppPreferences
 import com.stash.app.data.share.ShareLinks
 import com.stash.app.data.share.SharePayload
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -28,6 +30,7 @@ import kotlinx.coroutines.launch
 data class ShareUiState(
     val duplicateTitle: String? = null,
     val duplicateCollection: String? = null,
+    val duplicateId: String? = null,
     val saving: Boolean = false,
 )
 
@@ -39,9 +42,18 @@ sealed interface ShareEvent {
 class ShareViewModel(
     private val repository: StashRepository,
     private val appContext: Context,
+    private val appPreferences: AppPreferences,
 ) : ViewModel() {
-    val collections: StateFlow<List<CollectionEntity>> = repository.collections
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val collections: StateFlow<List<CollectionEntity>> =
+        combine(repository.collections, appPreferences.state) { cols, prefs ->
+            val recentIndex = prefs.recentCollectionIds.withIndex().associate { it.value to it.index }
+            cols.sortedWith(
+                compareByDescending<CollectionEntity> { it.pinned }
+                    .thenByDescending { it.favourite }
+                    .thenBy { recentIndex[it.id] ?: Int.MAX_VALUE }
+                    .thenBy { it.name.lowercase() },
+            )
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private val _state = MutableStateFlow(ShareUiState())
     val state: StateFlow<ShareUiState> = _state.asStateFlow()
@@ -62,7 +74,11 @@ class ShareViewModel(
             val existing = repository.findDuplicateLink(canonical) ?: return@launch
             val collection = existing.collectionId?.let { repository.getCollectionName(it) }
             _state.update {
-                it.copy(duplicateTitle = existing.title, duplicateCollection = collection)
+                it.copy(
+                    duplicateTitle = existing.title,
+                    duplicateCollection = collection,
+                    duplicateId = existing.id,
+                )
             }
         }
     }
@@ -131,7 +147,7 @@ class ShareViewModel(
         val Factory: ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 val app = this[APPLICATION_KEY] as StashApplication
-                ShareViewModel(app.repository, app.applicationContext)
+                ShareViewModel(app.repository, app.applicationContext, app.appPreferences)
             }
         }
     }

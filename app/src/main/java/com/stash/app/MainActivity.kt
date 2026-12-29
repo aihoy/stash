@@ -10,6 +10,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -21,6 +22,7 @@ import com.stash.app.data.ai.TitleFixScheduler
 import com.stash.app.data.entities.EntityLookupScheduler
 import com.stash.app.data.fetch.ContentFetchScheduler
 import com.stash.app.data.fetch.ThumbnailFetchScheduler
+import com.stash.app.data.settings.ThemeBackground
 import com.stash.app.data.share.PendingNotices
 import com.stash.app.notifications.AnalysisNotifier
 import com.stash.app.ui.AiSettingsViewModel
@@ -52,6 +54,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             val app = application as StashApplication
             app.repository.backfillAspectRatios()
+            app.repository.runAutomaticCleanup()
             app.repository.backfillTitles()
             app.repository.repairKnownEntityMistakes()
             app.repository.sanitizeLegacyEntitiesOnce()
@@ -80,11 +83,22 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             val theme by themeViewModel.theme.collectAsStateWithLifecycle()
+            val light = theme.background == ThemeBackground.Light
+            LaunchedEffect(light) {
+                val style = if (light) {
+                    SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                } else {
+                    SystemBarStyle.dark(Color.TRANSPARENT)
+                }
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+            }
             StashTheme(settings = theme) {
                 StashApp(
                     theme = theme,
                     onBackgroundSelected = themeViewModel::setBackground,
                     onAccentSelected = themeViewModel::setAccent,
+                    onCustomAccentSelected = themeViewModel::setCustomAccent,
+                    onFontSizeSelected = themeViewModel::setFontSize,
                     viewModel = stashViewModel,
                     aiViewModel = aiSettingsViewModel,
                     openSaveId = openSaveId,

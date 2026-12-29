@@ -32,6 +32,9 @@ interface CollectionDao {
     @Query("UPDATE collections SET pinned = :pinned WHERE id = :id")
     suspend fun setPinned(id: String, pinned: Boolean)
 
+    @Query("UPDATE collections SET favourite = :favourite WHERE id = :id")
+    suspend fun setFavourite(id: String, favourite: Boolean)
+
     @Query("DELETE FROM collections WHERE id = :id")
     suspend fun deleteById(id: String)
 }
@@ -151,7 +154,7 @@ interface SaveDao {
     @Query("UPDATE saves SET statusMessage = '' WHERE status = :status")
     suspend fun clearStatusMessage(status: String)
 
-    @Query("UPDATE saves SET status = :fetched, statusMessage = '' WHERE status = :failed")
+    @Query("UPDATE saves SET status = :fetched, statusMessage = '' WHERE status = :failed AND trashedAt = 0")
     suspend fun resetFailedAnalyses(fetched: String, failed: String)
 
     @Query("UPDATE saves SET status = :status WHERE id = :id")
@@ -171,6 +174,33 @@ interface SaveDao {
 
     @Query("UPDATE saves SET entityName = :entityName, entities = :entities WHERE id = :id")
     suspend fun updateFoundEntity(id: String, entityName: String, entities: String)
+
+    @Query("UPDATE saves SET entityName = :entityName, entities = :entities, entitiesEdited = 1 WHERE id = :id")
+    suspend fun updateManualEntities(id: String, entityName: String, entities: String)
+
+    @Query("UPDATE saves SET favourite = :favourite WHERE id = :id")
+    suspend fun setFavourite(id: String, favourite: Boolean)
+
+    @Query("UPDATE saves SET tags = :tags WHERE id = :id")
+    suspend fun updateTags(id: String, tags: String)
+
+    @Query("UPDATE saves SET type = :newType WHERE id = :id")
+    suspend fun setType(id: String, newType: String)
+
+    @Query("UPDATE saves SET type = :newType WHERE type = :oldType COLLATE NOCASE")
+    suspend fun renameType(oldType: String, newType: String)
+
+    @Query("UPDATE saves SET trashedAt = :timestamp WHERE id IN (:saveIds)")
+    suspend fun setTrashed(saveIds: List<String>, timestamp: Long)
+
+    @Query("UPDATE saves SET trashedAt = 0, archived = 0 WHERE id IN (:saveIds)")
+    suspend fun restoreFromTrash(saveIds: List<String>)
+
+    @Query("UPDATE saves SET titleNeedsAi = 1 WHERE id = :id")
+    suspend fun markTitleNeedsAi(id: String)
+
+    @Query("DELETE FROM saves WHERE trashedAt > 0 AND trashedAt <= :cutoff")
+    suspend fun deleteTrashOlderThan(cutoff: Long)
 
     @Query("UPDATE saves SET needsThumbnailFetch = 0 WHERE id = :id")
     suspend fun clearNeedsThumbnailFetch(id: String)
@@ -201,4 +231,7 @@ interface EntityDao {
 
     @Query("DELETE FROM entities WHERE entityKey = :key")
     suspend fun deleteByKey(key: String)
+
+    @Query("UPDATE entities SET category = :newCategory WHERE category = :oldCategory COLLATE NOCASE")
+    suspend fun renameCategory(oldCategory: String, newCategory: String)
 }
