@@ -1,5 +1,7 @@
 package com.stash.app.data.ai
 
+import com.stash.app.data.recipe.RecipeData
+
 data class AiAnalysis(
     val type: String,
     val title: String,
@@ -11,6 +13,7 @@ data class AiAnalysis(
     val entityName: String,
     val entities: List<String>,
     val confidence: Double,
+    val recipe: RecipeData? = null,
 )
 
 /** Result of translating/creating a display title without re-analyzing the media. */

@@ -117,6 +117,7 @@ import com.stash.app.data.db.EntityEntity
 import com.stash.app.data.db.EntityKeys
 import com.stash.app.data.db.SaveEntity
 import com.stash.app.data.db.foundEntityNames
+import com.stash.app.data.recipe.RecipeData
 import com.stash.app.data.db.images
 import com.stash.app.data.db.media
 import com.stash.app.ui.StashViewModel
@@ -628,6 +629,15 @@ fun SaveDetailScreen(
                         val count = saves.count { candidate ->
                             candidate.foundEntityNames().any { EntityKeys.of(it) == key }
                         }
+                        val entityRecipe = entity?.let { RecipeData.fromJson(it.recipeJson) }
+                        val recipeCoverPath = if (entityRecipe != null) {
+                            saves.firstOrNull {
+                                !it.thumbnailPath.isNullOrBlank() &&
+                                    it.foundEntityNames().any { found -> EntityKeys.of(found) == key }
+                            }?.thumbnailPath
+                        } else {
+                            null
+                        }
                         EntityCard(
                             name = entity?.name ?: name,
                             category = entity?.category?.takeIf { it.isNotBlank() }
@@ -637,6 +647,8 @@ fun SaveDetailScreen(
                             onClick = { onOpenEntity(key) },
                             modifier = Modifier.fillMaxWidth(),
                             onMoreClick = { entityMenuName = name },
+                            coverPath = recipeCoverPath,
+                            detail = entityRecipe?.metaLine?.takeIf { it.isNotBlank() },
                         )
                     }
                     AddEntityCard(

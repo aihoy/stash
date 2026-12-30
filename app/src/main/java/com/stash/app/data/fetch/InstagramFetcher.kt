@@ -40,8 +40,9 @@ class InstagramFetcher(
 
         when (val embed = withContext(Dispatchers.IO) { fetchEmbed(shortcode) }) {
             is Outcome.Ok -> {
-                if (embed.content.complete) return FetchOutcome.Success(embed.content)
-                partial = combinePartial(partial, embed.content)
+                val content = withContext(Dispatchers.IO) { withInstagramComments(embed.content) }
+                if (content.complete) return FetchOutcome.Success(content)
+                partial = combinePartial(partial, content)
             }
             Outcome.NetworkError -> networkError = true
             is Outcome.NoData -> reasons += embed.reason
@@ -49,10 +50,11 @@ class InstagramFetcher(
 
         when (val web = withContext(Dispatchers.IO) { fetchWebData(shortcode) }) {
             is Outcome.Ok -> {
-                if (web.content.complete) {
-                    return FetchOutcome.Success(fillFrom(web.content, partial))
+                val content = withContext(Dispatchers.IO) { withInstagramComments(web.content) }
+                if (content.complete) {
+                    return FetchOutcome.Success(fillFrom(content, partial))
                 }
-                partial = combinePartial(partial, web.content)
+                partial = combinePartial(partial, content)
             }
             Outcome.NetworkError -> networkError = true
             is Outcome.NoData -> reasons += web.reason
@@ -196,6 +198,8 @@ class InstagramFetcher(
             thumbnailUrl = displayUrl,
             thumbnailHeaders = headers,
             media = refs,
+            platformId = media.stringOrNull("pk") ?: media.stringOrNull("id"),
+            platformAuthor = username,
             complete = refs.isNotEmpty(),
         )
     }
@@ -296,6 +300,8 @@ class InstagramFetcher(
             thumbnailUrl = imageUrl,
             thumbnailHeaders = headers,
             media = refs,
+            platformId = info.stringOrNull("pk") ?: info.stringOrNull("id"),
+            platformAuthor = username,
             complete = refs.isNotEmpty(),
         )
     }
@@ -345,6 +351,9 @@ class InstagramFetcher(
             thumbnailUrl = current.thumbnailUrl ?: next.thumbnailUrl,
             thumbnailHeaders = current.thumbnailHeaders.ifEmpty { next.thumbnailHeaders },
             media = current.media.ifEmpty { next.media },
+            comments = if (current.comments.isNotEmpty()) current.comments else next.comments,
+            platformId = current.platformId ?: next.platformId,
+            platformAuthor = current.platformAuthor ?: next.platformAuthor,
             complete = false,
         )
     }
@@ -358,7 +367,54 @@ class InstagramFetcher(
             contentText = primary.contentText ?: fallback.contentText,
             thumbnailUrl = primary.thumbnailUrl ?: fallback.thumbnailUrl,
             thumbnailHeaders = primary.thumbnailHeaders.ifEmpty { fallback.thumbnailHeaders },
+            comments = primary.comments.ifEmpty { fallback.comments },
+            platformId = primary.platformId ?: fallback.platformId,
+            platformAuthor = primary.platformAuthor ?: fallback.platformAuthor,
         )
+    }
+
+    /** Best-effort fetch of public comments; recipes are often posted in the creator's first comment. */
+    private fun withInstagramComments(content: FetchedContent): FetchedContent {
+        if (content.comments.isNotEmpty()) return content
+        val mediaId = content.platformId?.trim()?.takeIf { it.isNotEmpty() } ?: return content
+        val comments = fetchPublicComments(mediaId, content.platformAuthor)
+        return if (comments.isEmpty()) content else content.copy(comments = comments)
+    }
+
+    private fun fetchPublicComments(mediaId: String, author: String?): List<String> {
+        return try {
+            val cleanId = mediaId.substringBefore('_')
+            val result = get(
+                "https://www.instagram.com/api/v1/media/$cleanId/comments/?can_support_threading=true&permalink_enabled=false",
+                mapOf(
+                    "User-Agent" to FetchHttp.INSTAGRAM_WEB_USER_AGENT,
+                    "X-IG-App-ID" to "936619743392459",
+                    "Accept" to "application/json",
+                    "Referer" to "https://www.instagram.com/",
+                ),
+            )
+            if (result.code != 200) return emptyList()
+            val array = JSONObject(result.body).optJSONArray("comments") ?: return emptyList()
+            val owner = author?.trim()?.removePrefix("@")?.lowercase()
+            val ownerComments = mutableListOf<String>()
+            val otherComments = mutableListOf<String>()
+            for (index in 0 until array.length()) {
+                val item = array.optJSONObject(index) ?: continue
+                val text = item.stringOrNull("text")?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+                val username = item.optJSONObject("user")?.stringOrNull("username")
+                val line = if (username.isNullOrBlank()) text else "@$username: $text"
+                val target = if (owner != null && username.equals(owner, ignoreCase = true)) {
+                    ownerComments
+                } else {
+                    otherComments
+                }
+                if (target.none { it == line }) target += line
+                if (ownerComments.size + otherComments.size >= 24) break
+            }
+            (ownerComments + otherComments).distinct().take(8).map { it.take(2500) }
+        } catch (e: Exception) {
+            emptyList()
+        }
     }
 
     companion object {

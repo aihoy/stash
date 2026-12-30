@@ -3,6 +3,7 @@ package com.stash.app.ui.screens
 import android.net.Uri
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,6 +45,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -57,9 +59,12 @@ import com.stash.app.data.db.EntityKeys
 import com.stash.app.data.entities.EntityCandidates
 import com.stash.app.data.entities.providerAttribution
 import com.stash.app.data.entities.providerLabel
+import com.stash.app.data.recipe.RecipeData
 import com.stash.app.ui.StashViewModel
 import com.stash.app.ui.components.EntityCover
+import com.stash.app.ui.components.RecipeDetails
 import com.stash.app.ui.components.SaveCard
+import com.stash.app.ui.components.ThumbnailImage
 import com.stash.app.ui.components.categoryIcon
 import com.stash.app.ui.components.openExternalUrl
 import com.stash.app.ui.theme.StashMotion
@@ -168,6 +173,7 @@ fun EntityPageScreen(
             } else {
                 EntityHeader(
                     entity = entity,
+                    coverPath = relatedSaves.firstOrNull { !it.thumbnailPath.isNullOrBlank() }?.thumbnailPath,
                     onPickCandidate = onPickCandidate,
                     onRetry = onRetry,
                     onOpenLink = { url -> openExternalUrl(context, url) },
@@ -253,20 +259,40 @@ fun EntityPageScreen(
 @Composable
 private fun EntityHeader(
     entity: EntityEntity,
+    coverPath: String?,
     onPickCandidate: (String, String) -> Unit,
     onRetry: (String) -> Unit,
     onOpenLink: (String) -> Unit,
 ) {
+    val recipe = remember(entity.recipeJson) { RecipeData.fromJson(entity.recipeJson) }
+    val recipeReady = recipe != null && recipe.hasDetails
+    val category = if (recipeReady) "Recipe" else entity.category
     Column(modifier = Modifier.animateContentSize(animationSpec = StashMotion.standardSpec())) {
         Row(verticalAlignment = Alignment.Top) {
-            EntityCover(
-                coverUrl = entity.coverUrl.takeIf { entity.status == EntityStatus.RESOLVED },
-                category = entity.category,
-                modifier = Modifier
-                    .width(118.dp)
-                    .height(162.dp),
-                cornerRadius = 20,
-            )
+            if (recipeReady && !coverPath.isNullOrBlank()) {
+                Box(
+                    modifier = Modifier
+                        .width(118.dp)
+                        .height(162.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                ) {
+                    ThumbnailImage(
+                        path = coverPath,
+                        modifier = Modifier.fillMaxSize(),
+                        iconSize = 34.dp,
+                    )
+                }
+            } else {
+                EntityCover(
+                    coverUrl = entity.coverUrl.takeIf { entity.status == EntityStatus.RESOLVED },
+                    category = category,
+                    modifier = Modifier
+                        .width(118.dp)
+                        .height(162.dp),
+                    cornerRadius = 20,
+                )
+            }
             Spacer(Modifier.width(StashSpacing.lg))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -279,76 +305,48 @@ private fun EntityHeader(
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
-                        imageVector = categoryIcon(entity.category),
+                        imageVector = categoryIcon(category),
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(16.dp),
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = entity.category.ifBlank { "Other" },
+                        text = category.ifBlank { "Other" },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                val sourceLabel = providerLabel(entity.provider)
-                if (entity.provider.isNotBlank()) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = sourceLabel,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                if (recipeReady && recipe != null) {
+                    val meta = recipe.metaLine
+                    if (meta.isNotBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = meta,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                } else {
+                    val sourceLabel = providerLabel(entity.provider)
+                    if (entity.provider.isNotBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = sourceLabel,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }
 
         Spacer(Modifier.height(18.dp))
 
-        when (entity.status) {
-            EntityStatus.RESOLVED -> ResolvedInfo(entity, onOpenLink)
-            EntityStatus.PICK -> CandidatePicker(entity, onPickCandidate, onRetry)
-            EntityStatus.FAILED -> StatusWithRetry(
-                message = entity.statusMessage.ifBlank { "Couldn't load official info." },
-                entityKey = entity.entityKey,
-                onRetry = onRetry,
-            )
-            EntityStatus.NEEDS_KEY -> StatusWithRetry(
-                message = entity.statusMessage.ifBlank {
-                    "Add your ${providerLabel(entity.provider)} API key in Settings."
-                },
-                entityKey = entity.entityKey,
-                onRetry = onRetry,
-            )
-            EntityStatus.NOT_FOUND -> Column {
-                if (entity.synopsis.isNotBlank()) {
-                    Text(
-                        text = entity.synopsis,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(14.dp))
-                }
-                StatusWithRetry(
-                    message = "No official match found for \"${entity.rawName}\".",
-                    entityKey = entity.entityKey,
-                    onRetry = onRetry,
-                )
-            }
-            EntityStatus.PENDING -> Row(verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(18.dp),
-                    strokeWidth = 2.dp,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    text = "Looking up official info…",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            else -> Column {
+        if (recipeReady && recipe != null) {
+            RecipeDetails(recipe = recipe)
+        } else if (entity.category.equals("Recipe", ignoreCase = true)) {
+            Column {
                 if (entity.synopsis.isNotBlank()) {
                     Text(
                         text = entity.synopsis,
@@ -358,65 +356,125 @@ private fun EntityHeader(
                     Spacer(Modifier.height(10.dp))
                 }
                 Text(
-                    text = "No official source for this kind of content.",
+                    text = "Recipe details haven't been extracted yet. Reanalyze one of the saves to pull out the ingredients, steps, and nutrition.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-        }
-        val isProduct = entity.category.equals("Product", ignoreCase = true)
-        val canBrowse = isProduct ||
-            (entity.link.isBlank() && entity.status != EntityStatus.PENDING)
-        if (canBrowse) {
-            if (entity.link.isNotBlank() || entity.status == EntityStatus.RESOLVED) {
-                Spacer(Modifier.height(10.dp))
-            } else {
-                Spacer(Modifier.height(16.dp))
+        } else {
+            when (entity.status) {
+                EntityStatus.RESOLVED -> ResolvedInfo(entity, onOpenLink)
+                EntityStatus.PICK -> CandidatePicker(entity, onPickCandidate, onRetry)
+                EntityStatus.FAILED -> StatusWithRetry(
+                    message = entity.statusMessage.ifBlank { "Couldn't load official info." },
+                    entityKey = entity.entityKey,
+                    onRetry = onRetry,
+                )
+                EntityStatus.NEEDS_KEY -> StatusWithRetry(
+                    message = entity.statusMessage.ifBlank {
+                        "Add your ${providerLabel(entity.provider)} API key in Settings."
+                    },
+                    entityKey = entity.entityKey,
+                    onRetry = onRetry,
+                )
+                EntityStatus.NOT_FOUND -> Column {
+                    if (entity.synopsis.isNotBlank()) {
+                        Text(
+                            text = entity.synopsis,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(14.dp))
+                    }
+                    StatusWithRetry(
+                        message = "No official match found for \"${entity.rawName}\".",
+                        entityKey = entity.entityKey,
+                        onRetry = onRetry,
+                    )
+                }
+                EntityStatus.PENDING -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = "Looking up official info.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                else -> Column {
+                    if (entity.synopsis.isNotBlank()) {
+                        Text(
+                            text = entity.synopsis,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                    }
+                    Text(
+                        text = "No official source for this kind of content.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
-            BrowserSearchButton(
-                entity = entity,
-                primary = entity.link.isBlank() && entity.status != EntityStatus.RESOLVED,
-                onOpenLink = onOpenLink,
-            )
-        }
-        val externalLinks = externalEntityLinks(entity)
-        if (externalLinks.isNotEmpty()) {
-            Spacer(Modifier.height(StashSpacing.xl))
-            Text(
-                text = "FIND IT ON",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                letterSpacing = 1.6.sp,
-            )
-            Spacer(Modifier.height(StashSpacing.xs))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(StashSpacing.xs),
-                verticalArrangement = Arrangement.spacedBy(StashSpacing.xs),
-            ) {
-                externalLinks.forEach { (label, url) ->
-                    Surface(
-                        onClick = { onOpenLink(url) },
-                        shape = RoundedCornerShape(StashRadius.pill),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                        border = MaterialTheme.colorScheme.subtleBorder,
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            val isProduct = entity.category.equals("Product", ignoreCase = true)
+            val canBrowse = isProduct ||
+                (entity.link.isBlank() && entity.status != EntityStatus.PENDING)
+            if (canBrowse) {
+                if (entity.link.isNotBlank() || entity.status == EntityStatus.RESOLVED) {
+                    Spacer(Modifier.height(10.dp))
+                } else {
+                    Spacer(Modifier.height(16.dp))
+                }
+                BrowserSearchButton(
+                    entity = entity,
+                    primary = entity.link.isBlank() && entity.status != EntityStatus.RESOLVED,
+                    onOpenLink = onOpenLink,
+                )
+            }
+            val externalLinks = externalEntityLinks(entity)
+            if (externalLinks.isNotEmpty()) {
+                Spacer(Modifier.height(StashSpacing.xl))
+                Text(
+                    text = "FIND IT ON",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    letterSpacing = 1.6.sp,
+                )
+                Spacer(Modifier.height(StashSpacing.xs))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(StashSpacing.xs),
+                    verticalArrangement = Arrangement.spacedBy(StashSpacing.xs),
+                ) {
+                    externalLinks.forEach { (label, url) ->
+                        Surface(
+                            onClick = { onOpenLink(url) },
+                            shape = RoundedCornerShape(StashRadius.pill),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            border = MaterialTheme.colorScheme.subtleBorder,
                         ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                            )
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp),
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                )
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
                         }
                     }
                 }

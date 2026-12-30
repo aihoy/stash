@@ -2,6 +2,7 @@ package com.stash.app.data.ai
 
 import android.util.Base64
 import kotlinx.coroutines.Dispatchers
+import com.stash.app.data.recipe.RecipeData
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
@@ -969,6 +970,7 @@ class GeminiClient {
             if (entities.size >= 8) break
         }
         val confidence = obj.optDouble("confidence", 0.0).let { if (it.isNaN()) 0.0 else it.coerceIn(0.0, 1.0) }
+        val recipe = parseRecipe(obj.optJSONObject("recipe"))
         if (title.isEmpty() && description.isEmpty() && takeaways.isEmpty()) return null
         return AiAnalysis(
             type = type,
@@ -980,7 +982,13 @@ class GeminiClient {
             entityName = entityName,
             entities = entities,
             confidence = confidence,
+            recipe = recipe,
         )
+    }
+
+    private fun parseRecipe(obj: JSONObject?): RecipeData? {
+        if (obj == null || !obj.optBoolean("is_recipe", false)) return null
+        return RecipeData.fromJson(obj)?.takeIf { it.hasDetails }
     }
 
     private fun stringList(array: JSONArray?): List<String> {
@@ -1069,6 +1077,7 @@ class GeminiClient {
                             "(e.g. a video about Rattle lists only Rattle, not Anthropic, Discord, Rust, C, Python, Google or GitHub).",
                     ),
             )
+            .put("recipe", recipeSchema())
             .put(
                 "confidence",
                 JSONObject()
@@ -1083,11 +1092,102 @@ class GeminiClient {
                 JSONArray(
                     listOf(
                         "type", "title", "title_is_english", "description", "key_takeaways", "tags",
-                        "entity_name", "entities", "confidence",
+                        "entity_name", "entities", "recipe", "confidence",
                     ),
                 ),
             )
     }
+
+    private fun recipeSchema(): JSONObject = JSONObject()
+        .put("type", "object")
+        .put(
+            "properties",
+            JSONObject()
+                .put("is_recipe", JSONObject().put("type", "boolean"))
+                .put("title", JSONObject().put("type", "string"))
+                .put("summary", JSONObject().put("type", "string"))
+                .put("servings", JSONObject().put("type", "string"))
+                .put("prep_time", JSONObject().put("type", "string"))
+                .put("cook_time", JSONObject().put("type", "string"))
+                .put("total_time", JSONObject().put("type", "string"))
+                .put("cuisine", JSONObject().put("type", "string"))
+                .put("meal", JSONObject().put("type", "string"))
+                .put(
+                    "ingredients",
+                    JSONObject()
+                        .put("type", "array")
+                        .put(
+                            "items",
+                            JSONObject()
+                                .put("type", "object")
+                                .put(
+                                    "properties",
+                                    JSONObject()
+                                        .put("section", JSONObject().put("type", "string"))
+                                        .put("quantity", JSONObject().put("type", "string"))
+                                        .put("unit", JSONObject().put("type", "string"))
+                                        .put("name", JSONObject().put("type", "string"))
+                                        .put("note", JSONObject().put("type", "string")),
+                                )
+                                .put("required", JSONArray(listOf("section", "quantity", "unit", "name", "note"))),
+                        ),
+                )
+                .put(
+                    "steps",
+                    JSONObject()
+                        .put("type", "array")
+                        .put(
+                            "items",
+                            JSONObject()
+                                .put("type", "object")
+                                .put(
+                                    "properties",
+                                    JSONObject()
+                                        .put("section", JSONObject().put("type", "string"))
+                                        .put("text", JSONObject().put("type", "string"))
+                                        .put("duration", JSONObject().put("type", "string")),
+                                )
+                                .put("required", JSONArray(listOf("section", "text", "duration"))),
+                        ),
+                )
+                .put(
+                    "nutrition",
+                    JSONObject()
+                        .put("type", "object")
+                        .put(
+                            "properties",
+                            JSONObject()
+                                .put("calories", JSONObject().put("type", "string"))
+                                .put("protein", JSONObject().put("type", "string"))
+                                .put("carbs", JSONObject().put("type", "string"))
+                                .put("fat", JSONObject().put("type", "string"))
+                                .put("fiber", JSONObject().put("type", "string"))
+                                .put("sugar", JSONObject().put("type", "string"))
+                                .put("sodium", JSONObject().put("type", "string"))
+                                .put("estimated", JSONObject().put("type", "boolean"))
+                                .put("note", JSONObject().put("type", "string")),
+                        )
+                        .put(
+                            "required",
+                            JSONArray(
+                                listOf(
+                                    "calories", "protein", "carbs", "fat", "fiber", "sugar", "sodium",
+                                    "estimated", "note",
+                                ),
+                            ),
+                        ),
+                )
+                .put("notes", JSONObject().put("type", "string")),
+        )
+        .put(
+            "required",
+            JSONArray(
+                listOf(
+                    "is_recipe", "title", "summary", "servings", "prep_time", "cook_time", "total_time",
+                    "cuisine", "meal", "ingredients", "steps", "nutrition", "notes",
+                ),
+            ),
+        )
 
     private fun mimeTypeFor(path: String): String = when (path.substringAfterLast('.', "").lowercase()) {
         "jpg", "jpeg" -> "image/jpeg"

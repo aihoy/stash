@@ -30,25 +30,29 @@ class WebFetcher(private val client: OkHttpClient) {
                 val finalUrl = response.request.url.toString()
                 val html = response.peekBody(MAX_HTML_BYTES).string()
                 val meta = HtmlPage.parseMeta(html, finalUrl)
-                val text = HtmlPage.visibleText(html, 6000)
+                val recipeSchema = WebRecipeSchema.extract(html)
+                val text = HtmlPage.visibleText(html, 8000)
                 val title = meta.title?.takeIf { it.isNotBlank() }
+                    ?: recipeSchema?.title?.takeIf { it.isNotBlank() }
                 val description = meta.description?.takeIf { it.isNotBlank() }
-                if (title == null && text.isBlank()) {
+                    ?: recipeSchema?.description?.takeIf { it.isNotBlank() }
+                if (title == null && text.isBlank() && recipeSchema == null) {
                     return@withContext FetchOutcome.Unavailable("No readable content")
                 }
                 val author = meta.siteName ?: response.request.url.host.removePrefix("www.")
                 val contentText = buildList {
                     title?.let { add(it) }
                     description?.let { add(it) }
+                    recipeSchema?.text?.takeIf { it.isNotBlank() }?.let { add(it) }
                     if (text.isNotBlank() && text != title) add(text)
                 }.joinToString("\n\n").take(MAX_TEXT_CHARS)
                 FetchOutcome.Success(
                     FetchedContent(
                         title = title,
                         author = author,
-                        description = description ?: text.take(300),
+                        description = description ?: recipeSchema?.description ?: text.take(300),
                         contentText = contentText,
-                        thumbnailUrl = meta.imageUrl,
+                        thumbnailUrl = meta.imageUrl ?: recipeSchema?.imageUrl,
                         thumbnailHeaders = mapOf("Referer" to finalUrl),
                         media = emptyList(),
                         complete = true,
@@ -66,6 +70,6 @@ class WebFetcher(private val client: OkHttpClient) {
 
     companion object {
         private const val MAX_HTML_BYTES = 1_500_000L
-        private const val MAX_TEXT_CHARS = 8000
+        private const val MAX_TEXT_CHARS = 18_000
     }
 }

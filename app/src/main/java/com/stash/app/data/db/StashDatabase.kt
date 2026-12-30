@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [CollectionEntity::class, SaveEntity::class, EntityEntity::class],
-    version = 11,
+    version = 12,
     exportSchema = true,
 )
 abstract class StashDatabase : RoomDatabase() {
@@ -112,6 +112,12 @@ abstract class StashDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE entities ADD COLUMN recipeJson TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun create(context: Context): StashDatabase =
             Room.databaseBuilder(context, StashDatabase::class.java, "stash.db")
                 .addMigrations(
@@ -125,6 +131,7 @@ abstract class StashDatabase : RoomDatabase() {
                     MIGRATION_8_9,
                     MIGRATION_9_10,
                     MIGRATION_10_11,
+                    MIGRATION_11_12,
                 )
                 .build()
     }

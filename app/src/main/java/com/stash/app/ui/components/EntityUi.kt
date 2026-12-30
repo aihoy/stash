@@ -138,6 +138,8 @@ fun EntityCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     onMoreClick: (() -> Unit)? = null,
+    coverPath: String? = null,
+    detail: String? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     Surface(
@@ -151,13 +153,29 @@ fun EntityCard(
             modifier = Modifier.padding(StashSpacing.md),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            EntityCover(
-                coverUrl = coverUrl,
-                category = category,
-                modifier = Modifier
-                    .width(64.dp)
-                    .height(86.dp),
-            )
+            if (!coverPath.isNullOrBlank()) {
+                Box(
+                    modifier = Modifier
+                        .width(64.dp)
+                        .height(86.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(colors.surfaceContainerHigh),
+                ) {
+                    ThumbnailImage(
+                        path = coverPath,
+                        modifier = Modifier.fillMaxSize(),
+                        iconSize = 26.dp,
+                    )
+                }
+            } else {
+                EntityCover(
+                    coverUrl = coverUrl,
+                    category = category,
+                    modifier = Modifier
+                        .width(64.dp)
+                        .height(86.dp),
+                )
+            }
             Spacer(Modifier.width(StashSpacing.md))
             Column(
                 modifier = Modifier.weight(1f),
@@ -180,7 +198,7 @@ fun EntityCard(
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = category.ifBlank { "Other" },
+                        text = detail?.takeIf { it.isNotBlank() } ?: category.ifBlank { "Other" },
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.onSurfaceVariant,
                         maxLines = 1,

@@ -115,7 +115,7 @@ class Analyzer(private val client: GeminiClient = GeminiClient()) {
     }
 
     companion object {
-        private const val MAX_TEXT_CHARS = 12_000
+        private const val MAX_TEXT_CHARS = 20_000
 
         private val INSTRUCTIONS = """
             You are the organizer inside a personal bookmark app. Read the attached media and the saved text, work out what this item is, and return one JSON object matching the schema.
@@ -131,6 +131,7 @@ class Analyzer(private val client: GeminiClient = GeminiClient()) {
             - key_takeaways: short list of the most useful concrete points from the content in English (empty list if none).
             - tags: short lowercase English topical keywords.
             - entities: ALL genuinely main named works/products the content is actually about, using official English names, with entity_name first (at most 8). A video focused on one thing returns ONLY that one. A roundup, comparison, list or tutorial that genuinely features several specific named works — for example "best 4 AI app builders" covering four named apps — returns each of those featured works. NEVER include passing mentions: companies, platforms, programming languages, sponsors, people, or apps/tools that are merely shown, compared, used or referenced in passing. Example: a video about the Rattle coding language returns ["Rattle"] only — never Anthropic, Discord, Rust, C, Python, Google or GitHub. A video about T3 Code returns ["T3 Code"] only, not Claude, Codex, OpenCode or Pi.
+            - recipe: when the content is a recipe, cooking instructions or a food/drink preparation guide, set is_recipe to true, use Recipe as the type, and fill the recipe object completely. Extract EVERY ingredient with its quantity, unit, name and preparation note, keeping sections such as "Chicken", "Fried Rice" or "Sauce" when present. Extract EVERY step in order with its section and any stated time or temperature. Look for the recipe in the caption, the full description, the website text and the comments (creator comments or first comment often contain the recipe). If the recipe is only in a comment, use that comment. Set title to the dish name, servings to the serving size, total_time to a readable duration such as "25 mins", cuisine and meal (Breakfast, Lunch, Dinner, Dessert, Snack or Drink) when known. For nutrition, use stated per-serving values when available (estimated false); if values are not stated, estimate per-serving calories, protein, carbs, fat, fiber, sugar and sodium from the ingredients and set estimated true. If the content is not a recipe, set is_recipe to false and leave every other recipe field empty (empty strings and empty arrays, estimated true).
             - confidence: 0 to 1 for how confident you are in the identified entity.
             Return only JSON.
         """.trimIndent()

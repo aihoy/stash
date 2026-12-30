@@ -16,10 +16,16 @@ object TikTokFetcher {
         val oembed = fetchOEmbed(client, url)
         val ytContent = (ytOutcome as? FetchOutcome.Success)?.content
         val oembedContent = (oembed as? FetchOutcome.Success)?.content
-        if (ytContent != null) {
-            return FetchOutcome.Success(combine(ytContent, oembedContent))
+        val combined = when {
+            ytContent != null -> combine(ytContent, oembedContent)
+            oembedContent != null -> oembedContent
+            else -> null
         }
-        if (oembedContent != null) return FetchOutcome.Success(oembedContent)
+        if (combined != null) {
+            val comments = fetchComments(client, url)
+            val enriched = if (comments.isEmpty()) combined else combined.copy(comments = comments)
+            return FetchOutcome.Success(enriched)
+        }
         val ytReason = (ytOutcome as? FetchOutcome.Unavailable)?.reason
         return when {
             ytOutcome is FetchOutcome.NetworkError || oembed is FetchOutcome.NetworkError -> FetchOutcome.NetworkError
@@ -37,6 +43,40 @@ object TikTokFetcher {
             thumbnailUrl = primary.thumbnailUrl ?: fallback.thumbnailUrl,
             complete = false,
         )
+    }
+
+    /** Best-effort public top comments; a recipe may be in the first or pinned comment. */
+    private suspend fun fetchComments(client: OkHttpClient, url: String): List<String> = withContext(Dispatchers.IO) {
+        val videoId = Regex("/video/(\\d+)").find(url)?.groupValues?.get(1)
+            ?: Regex("[?&](?:item_id|aweme_id)=(\\d+)").find(url)?.groupValues?.get(1)
+            ?: return@withContext emptyList()
+        try {
+            val request = Request.Builder()
+                .url("https://www.tiktok.com/api/comment/list/?aweme_id=$videoId&count=20&cursor=0&aid=1988")
+                .header("User-Agent", FetchHttp.MOBILE_USER_AGENT)
+                .header("Accept", "application/json")
+                .header("Referer", "https://www.tiktok.com/")
+                .build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@withContext emptyList()
+                val json = JSONObject(response.body.string())
+                val comments = json.optJSONArray("comments") ?: return@withContext emptyList()
+                val result = mutableListOf<String>()
+                for (index in 0 until comments.length()) {
+                    val item = comments.optJSONObject(index) ?: continue
+                    val text = item.stringOrNull("text")?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+                    val user = item.optJSONObject("user")?.stringOrNull("nickname")
+                        ?: item.optJSONObject("user")?.stringOrNull("unique_id")
+                    result += if (user.isNullOrBlank()) text else "$user: $text"
+                    if (result.size >= 8) break
+                }
+                result.map { it.take(2500) }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            emptyList()
+        }
     }
 
     private suspend fun fetchOEmbed(client: OkHttpClient, url: String): FetchOutcome = withContext(Dispatchers.IO) {

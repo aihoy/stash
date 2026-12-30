@@ -41,6 +41,7 @@ import com.stash.app.data.entities.providerNeedsKey
 import com.stash.app.data.fetch.ContentFetcher
 import com.stash.app.data.fetch.FetchOutcome
 import com.stash.app.data.fetch.FetchedContent
+import com.stash.app.data.fetch.fullText
 import com.stash.app.data.fetch.FileDownloader
 import com.stash.app.data.fetch.ImageInfo
 import com.stash.app.data.settings.AiSettingsStore
@@ -308,7 +309,8 @@ class StashRepository(
             else -> aiTitle ?: current.title
         }
         val existingTypes = existingTypeTags()
-        val type = normalizeTypeTag(analysis.type, existingTypes)
+        val recipe = analysis.recipe?.takeIf { it.hasDetails }
+        val type = normalizeTypeTag(if (recipe != null) "Recipe" else analysis.type, existingTypes)
         val manualNames = current.foundEntityNames()
         val entityNames = if (current.entitiesEdited) {
             manualNames
@@ -355,6 +357,23 @@ class StashRepository(
             entityNames = entityNames,
             description = description,
         )
+        if (recipe != null) {
+            val recipeName = primaryEntityName.ifBlank { entityNames.firstOrNull().orEmpty() }
+            val recipeKey = EntityKeys.of(recipeName)
+            if (recipeKey.isNotEmpty()) {
+                val recipeEntity = entityDao.getByKey(recipeKey)
+                if (recipeEntity != null) {
+                    val storedRecipe = recipe.copy(title = recipe.title.ifBlank { recipeEntity.name })
+                    entityDao.upsert(
+                        recipeEntity.copy(
+                            category = "Recipe",
+                            recipeJson = storedRecipe.toJson(),
+                            updatedAt = System.currentTimeMillis(),
+                        ),
+                    )
+                }
+            }
+        }
         if (hasPendingEntityLookups()) EntityLookupScheduler.schedule(appContext)
         AnalysisNotifier.notifyIfPending(appContext, current.id, title, primaryEntityName)
     }
@@ -1369,8 +1388,34 @@ class StashRepository(
         return clean
     }
 
+    /** Re-analyzes existing Recipe saves once after the structured recipe extraction is added. */
+    suspend fun backfillRecipesIfNeeded(): Boolean {
+        val prefs = appContext.getSharedPreferences("stash_recipe_backfill", Context.MODE_PRIVATE)
+        if (prefs.getInt("version", 0) >= 1) return false
+        if (aiSettings.current().geminiKey.isBlank()) return false
+        val entitiesByKey = entityDao.getAll().associateBy { it.entityKey }
+        var changed = false
+        for (save in saveDao.getAll()) {
+            if (save.trashedAt != 0L || save.status != SaveStatus.ANALYZED) continue
+            val names = save.foundEntityNames()
+            val recipeEntity = names.any { name ->
+                entitiesByKey[EntityKeys.of(name)]?.category.equals("Recipe", ignoreCase = true)
+            } || save.type.equals("Recipe", ignoreCase = true)
+            if (!recipeEntity) continue
+            val alreadyHasRecipe = names.any { name ->
+                !entitiesByKey[EntityKeys.of(name)]?.recipeJson.isNullOrBlank()
+            }
+            if (alreadyHasRecipe) continue
+            saveDao.updateStatusWithMessage(save.id, SaveStatus.FETCHED, "")
+            changed = true
+        }
+        prefs.edit().putInt("version", 1).apply()
+        return changed
+    }
+
     /**
-     * One-time backfill for saves created before original titles were stored. Restores the source
+     * One-time backfill for saves created before original titles were stored.
+ Restores the source
      * title/caption exactly, keeps user-edited titles, and flags titles that need AI translation
      * or a specific title.
      */
@@ -1669,7 +1714,7 @@ class StashRepository(
                         originalTitle = originalTitle,
                         author = content.author.orEmpty(),
                         description = content.description.orEmpty(),
-                        contentText = content.contentText.orEmpty().take(20_000),
+                        contentText = content.fullText().orEmpty().take(20_000),
                         thumbnailPath = thumbnailPath,
                         imagePaths = imagePaths.joinToString("\n"),
                         mediaPaths = mediaPaths.joinToString("\n"),

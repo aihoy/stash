@@ -136,6 +136,8 @@ data class EntityEntity(
     val statusMessage: String = "",
     /** JSON array of alternatives when the match is uncertain. */
     val candidatesJson: String = "[]",
+    /** Structured recipe extracted for Recipe entities (ingredients, steps, nutrition). */
+    val recipeJson: String = "",
     val updatedAt: Long = 0L,
 )
 

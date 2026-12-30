@@ -17,6 +17,7 @@ Requires Android 8.0 (API 26) or newer. The APK is self-signed, so Android will 
 - Full-screen share sheet with a preview card, direct one-tap collection saving, and support for links, text, and one or many images
 - Content fetching for Instagram, TikTok, YouTube, and web pages
 - Gemini-powered analysis with configurable model, fallback model, multiple API keys with rotation, and prompt detail level
+- Recipe extraction with full ingredients, step-by-step instructions, and unlocked per-serving nutrition on recipe entity pages, using captions, descriptions, comments, and website recipe data
 - Official covers and metadata for anime/manga (AniList), films/series (TMDB), games (RAWG), and software/products
 - Collections with pins, favourites, custom covers, and recent/favourite ordering
 - Search, favourites, source filters with monochrome platform icons (Instagram, YouTube, TikTok, Web, Photos, Notes), type filters, sorting, and Grid 2 / Grid 3 / List layouts

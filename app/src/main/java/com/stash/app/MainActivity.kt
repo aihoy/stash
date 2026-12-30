@@ -62,6 +62,7 @@ class MainActivity : ComponentActivity() {
             app.repository.resetSoftwareEntitiesToOfficialLookup()
             app.repository.resetBrokenOfficialLinks()
             app.repository.backfillEntitySynopses()
+            app.repository.backfillRecipesIfNeeded()
             if (app.repository.hasPendingContentWork()) {
                 ContentFetchScheduler.schedule(this@MainActivity)
             }
